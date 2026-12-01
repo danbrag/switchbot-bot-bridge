@@ -189,6 +189,15 @@ final class AppModel {
         serverSetup = setup
     }
 
+    func signIn(server: String, password: String) async throws {
+        guard !simulated else { throw StoreError.unavailable }
+        let address = try SharedBotSettings.serverURL(server)
+        let setup = try await SharedBotAPI().signIn(server: address, password: password)
+        try Task.checkCancellation()
+        try setup.save()
+        serverSetup = setup
+    }
+
     func removeServerSetup() {
         ServerSetup.remove()
         serverSetup = nil

@@ -12,10 +12,11 @@ from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
-from coordination_server.api import IDLE_MS, LEASE_MS, create_app, setup_token_for, token_for
+from coordination_server.api import (IDLE_MS, LEASE_MS, LOGIN_FAILURES, LOGIN_WINDOW_MS, create_app, hash_password,
+                                     setup_token_for, token_for)
 
 
-def call(app, path, *, token, scheme="https", body=b"{}"):
+def call(app, path, *, token="", scheme="https", body=b"{}"):
     environ = {
         "PATH_INFO": path,
         "REQUEST_METHOD": "POST",
@@ -229,6 +230,79 @@ class SetupTests(unittest.TestCase):
         disabled = run("setup-code", "--server", "https://timing.example.com", environment=without)
         self.assertNotEqual(disabled.returncode, 0)
         self.assertIn("BOT_ENROLLMENT_KEY", disabled.stderr)
+
+
+class PasswordLoginTests(unittest.TestCase):
+    password = "correct horse battery"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.password_hash = hash_password(cls.password)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = 1_000_000
+        self.key = bytes(range(32))
+        self.enrollment_key = bytes(range(32, 64))
+        self.db = Path(self.tmp.name) / "coordination.sqlite"
+        self.app = create_app(self.db, self.key, lambda: self.now, enrollment_key=self.enrollment_key,
+                              password_hash=self.password_hash)
+
+    def login(self, password, app=None, scheme="https"):
+        return call(app or self.app, "/v1/bots/login", scheme=scheme, body=json.dumps({"password": password}).encode())
+
+    def test_correct_password_returns_the_setup_token(self):
+        status, body = self.login(self.password)
+        self.assertEqual((status, body), (200, {"token": setup_token_for(self.enrollment_key)}))
+        created = call(self.app, "/v1/bots/create", token=body["token"])
+        self.assertEqual(created[0], 201)
+
+    def test_wrong_passwords_lock_sign_in_for_everyone_then_recover(self):
+        for _ in range(LOGIN_FAILURES - 1):
+            self.assertEqual(self.login("wrong")[0], 401)
+        self.assertEqual(self.login(self.password)[0], 200)  # A success clears the count.
+        for _ in range(LOGIN_FAILURES):
+            self.assertEqual(self.login("wrong")[0], 401)
+        self.assertEqual(self.login(self.password)[0], 429)  # Locked even for the right password.
+        self.app = create_app(self.db, self.key, lambda: self.now, enrollment_key=self.enrollment_key,
+                              password_hash=self.password_hash)
+        self.assertEqual(self.login(self.password)[0], 429)  # The lock survives a restart.
+        self.now += LOGIN_WINDOW_MS
+        self.assertEqual(self.login(self.password)[0], 200)
+
+    def test_failures_outside_the_window_do_not_add_up(self):
+        for _ in range(LOGIN_FAILURES - 1):
+            self.assertEqual(self.login("wrong")[0], 401)
+        self.now += LOGIN_WINDOW_MS
+        for _ in range(LOGIN_FAILURES - 1):
+            self.assertEqual(self.login("wrong")[0], 401)
+        self.assertEqual(self.login(self.password)[0], 200)
+
+    def test_login_contract(self):
+        self.assertEqual(self.login(self.password, scheme="http")[0], 400)
+        self.assertEqual(call(self.app, "/v1/bots/login", body=b'{"password":1}')[0], 400)
+        self.assertEqual(call(self.app, "/v1/bots/login", body=b'{"password":"x","extra":1}')[0], 400)
+        self.assertEqual(self.login("x" * 300)[0], 400)
+        without_password = create_app(self.db, self.key, enrollment_key=self.enrollment_key)
+        self.assertEqual(self.login(self.password, app=without_password)[0], 404)
+        without_enrollment = create_app(self.db, self.key, password_hash=self.password_hash)
+        self.assertEqual(self.login(self.password, app=without_enrollment)[0], 404)
+        with self.assertRaises(ValueError):
+            create_app(self.db, self.key, password_hash="plain-text-password")
+
+    def test_hash_password_command(self):
+        root = Path(__file__).resolve().parent.parent
+        run = lambda text: subprocess.run([sys.executable, "-m", "coordination_server.api", "hash-password", "--stdin"],
+                                          cwd=root, input=text, capture_output=True, text=True)
+        result = run(self.password + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name, value = result.stdout.strip().split("=", 1)
+        self.assertEqual(name, "BOT_SERVER_PASSWORD_HASH")
+        self.assertNotIn("$", value)
+        app = create_app(self.db, self.key, enrollment_key=self.enrollment_key, password_hash=value)
+        self.assertEqual(self.login(self.password, app=app)[0], 200)
+        self.assertNotEqual(run("short\n").returncode, 0)
 
 
 if __name__ == "__main__":

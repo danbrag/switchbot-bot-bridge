@@ -6,9 +6,9 @@ Use this option when multiple iPhones control the same physical SwitchBot. Each 
 
 Each physical Bot needs one shared record. Every iPhone that controls the Bot links to that same record. Pair the Bot by Bluetooth on each phone as usual, then open **History & details → Shared command timing**.
 
-**Create the record from the app (recommended).** Requires `BOT_ENROLLMENT_KEY` on the server, see below.
+**Create the record from the app (recommended).** Requires `BOT_ENROLLMENT_KEY` on the server, plus `BOT_SERVER_PASSWORD_HASH` for password sign-in, see below.
 
-1. Once per iPhone, paste the server setup code under **New shared Bot** and tap **Save server setup**. The app checks the code with the server and keeps it in the Keychain.
+1. Once per iPhone, under **New shared Bot**, enter the server address and the server password, then tap **Add server**. The phone keeps the resulting setup token in the Keychain, not the password. Alternatively, open **Use a setup code instead** and paste a code from `setup-code`.
 2. On one iPhone, open the Bot and tap **Create shared record**. The app links the Bot and shows **Share enrollment code**.
 3. Send that code privately to the other iPhone, for example with AirDrop. There, open the same physical Bot and paste it under **Join an existing shared Bot**, then tap **Save**.
 4. Repeat steps 2 and 3 for each additional Bot. Don't create a second record for a Bot that already has one.
@@ -23,8 +23,8 @@ Use the Linux image matching the VPS and copy its `.tar.gz` file, [compose.yaml]
 
 | VPS architecture | Archive | Image tag |
 |---|---|---|
-| `x86_64` | `bot-controller-timing-0.3.0-linux-amd64.tar.gz` | `bot-controller-timing:0.3.0-amd64` |
-| `aarch64` or `arm64` | `bot-controller-timing-0.3.0-linux-arm64.tar.gz` | `bot-controller-timing:0.3.0-arm64` |
+| `x86_64` | `bot-controller-timing-0.4.0-linux-amd64.tar.gz` | `bot-controller-timing:0.4.0-amd64` |
+| `aarch64` or `arm64` | `bot-controller-timing-0.4.0-linux-arm64.tar.gz` | `bot-controller-timing:0.4.0-arm64` |
 
 On the VPS, print the machine architecture to choose the archive.
 
@@ -35,16 +35,24 @@ uname -m
 From the dedicated directory, load the copied archive into Docker. This example uses the x86-64 archive.
 
 ```sh
-docker load -i bot-controller-timing-0.3.0-linux-amd64.tar.gz
+docker load -i bot-controller-timing-0.4.0-linux-amd64.tar.gz
 ```
 
-For a fresh service, create a protected `.env` with generated keys. Substitute `0.3.0-arm64` for an ARM host. This command refuses to overwrite an existing file.
+For a fresh service, create a protected `.env` with generated keys. Substitute `0.4.0-arm64` for an ARM host. This command refuses to overwrite an existing file.
 
 ```sh
-(umask 077; set -C; printf 'BOT_TIMING_TAG=0.3.0-amd64\nBOT_COORDINATION_KEY=%s\nBOT_ENROLLMENT_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env)
+(umask 077; set -C; printf 'BOT_TIMING_TAG=0.4.0-amd64\nBOT_COORDINATION_KEY=%s\nBOT_ENROLLMENT_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env)
 ```
 
-`BOT_COORDINATION_KEY` signs every Bot token. Keep it backed up and unchanged. `BOT_ENROLLMENT_KEY` is optional and only enables in-app record creation. Leave it out to keep creation on the command line.
+`BOT_COORDINATION_KEY` signs every Bot token. Keep it backed up and unchanged once you've created shared records. `BOT_ENROLLMENT_KEY` is optional and only enables in-app record creation. Leave it out to keep creation on the command line.
+
+To let phones sign in with a password, start the service once, then choose a password of at least 12 characters. The command prompts twice and prints a line to add to `.env`. Restart the service afterwards.
+
+```sh
+docker compose exec timing python -m coordination_server.api hash-password
+```
+
+The server stores only a scrypt hash. After 5 wrong passwords within 15 minutes, it refuses every sign-in for 15 minutes, including the correct password.
 
 Start the local image and inspect its health. Compose stores SQLite in the named `timing-state` volume, runs a non-root user, and binds the upstream port to host loopback.
 
@@ -80,9 +88,9 @@ To create a record from the server instead, issue a code once for each physical 
 docker compose exec timing python -m coordination_server.api issue --server https://timing.example.com
 ```
 
-The setup code lets a phone create new records, but not read or use existing ones. To revoke every setup code, replace `BOT_ENROLLMENT_KEY` and run `docker compose up -d`. Bot codes stay valid.
+The setup code lets a phone create new records, but not read or use existing ones. Password sign-in gives a phone the same setup token. To revoke every trusted phone, replace `BOT_ENROLLMENT_KEY` and run `docker compose up -d`. Bot codes stay valid. Changing the password alone stops new sign-ins but leaves already-trusted phones trusted.
 
-To update, load the new archive, change `BOT_TIMING_TAG` in the existing `.env`, then run `docker compose up -d` from the same directory. Keep the existing key and named volume. When updating to 0.3.0, also copy the new `compose.yaml` and append an enrollment key to enable in-app creation.
+To update, load the new archive, change `BOT_TIMING_TAG` in the existing `.env`, then run `docker compose up -d` from the same directory. Keep the existing key and named volume. When updating to 0.4.0, also copy the new `compose.yaml`, append an enrollment key if `.env` lacks one, and add a password hash as described above.
 
 ```sh
 printf 'BOT_ENROLLMENT_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
@@ -110,6 +118,6 @@ Run the service’s contract and SQLite concurrency tests from the app repo.
 python3 -m unittest discover -s coordination_server -v
 ```
 
-Verification includes fourteen service tests, an earlier loopback HTTPS check with synthetic clients, and proxy-facing container tests on both architectures using fresh and retained volumes. The remote VPS and two-iPhone physical setup remain to be verified.
+Verification includes nineteen service tests, an earlier loopback HTTPS check with synthetic clients, and proxy-facing container tests on both architectures using fresh and retained volumes. The remote VPS and two-iPhone physical setup remain to be verified.
 
 Once the service is reachable through HTTPS, pair two iPhones with one safe Bot and use the same enrollment. Run one command on the first phone, then run one within 45 seconds on the second. The second phone should skip the wake tap even with an empty local history. Trigger simultaneous requests and verify one write sequence and a **Not sent** result on the other phone. Add a second physical Bot with a different ID and confirm its timing is independent. Then test a failed server connection and verify neither phone actuates the shared Bot while unable to claim it. Use the [physical-device checklist](physical-device-checklist.md) for the Bluetooth and Shortcut lifecycle cases.

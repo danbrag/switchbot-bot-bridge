@@ -118,14 +118,17 @@ struct SharedBotLease: Sendable {
 }
 
 enum SharedBotError: LocalizedError {
-    case invalidEnrollment, invalidSetup, setupRejected, invalidServer, invalidID, invalidToken, keychain, rejected, busy,
-         expired, unavailable
+    case invalidEnrollment, invalidSetup, setupRejected, wrongPassword, signInLocked, passwordSignInOff, invalidServer,
+         invalidID, invalidToken, keychain, rejected, busy, expired, unavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidEnrollment: "Enter a complete Bot Controller enrollment code."
         case .invalidSetup: "Enter a complete server setup code. It starts with bot-controller-server-v1."
         case .setupRejected: "The server rejected this setup code, or in-app Bot creation is turned off on the server."
+        case .wrongPassword: "That server password isn’t correct."
+        case .signInLocked: "Too many wrong passwords. The server paused sign-in for 15 minutes."
+        case .passwordSignInOff: "Password sign-in is turned off on this server. Use a setup code instead."
         case .invalidServer: "Enter an HTTPS address for the coordination server."
         case .invalidID: "Enter the shared Bot ID issued for this physical Bot."
         case .invalidToken: "Enter the 64-character access token issued for this shared Bot."
@@ -272,6 +275,33 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging {
     private struct CreatedRecord: Decodable {
         let id: UUID
         let token: String
+    }
+
+    private struct LoginRequest: Encodable {
+        let password: String
+    }
+
+    private struct LoginResponse: Decodable {
+        let token: String
+    }
+
+    /// Exchanges the server password for the setup token that lets this iPhone create shared records.
+    func signIn(server: URL, password: String) async throws -> ServerSetup {
+        var request = URLRequest(url: server.appending(path: "v1/bots").appending(path: "login"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(LoginRequest(password: password))
+        let (data, response) = try await send(request)
+        switch response.statusCode {
+        case 200:
+            guard let body = try? JSONDecoder().decode(LoginResponse.self, from: data),
+                  let token = try? SharedBotSettings.accessToken(body.token) else { throw SharedBotError.unavailable }
+            return ServerSetup(server: server, token: token)
+        case 401: throw SharedBotError.wrongPassword
+        case 429: throw SharedBotError.signInLocked
+        case 404: throw SharedBotError.passwordSignInOff
+        default: throw SharedBotError.unavailable
+        }
     }
 
     /// Confirms a setup code without creating anything.

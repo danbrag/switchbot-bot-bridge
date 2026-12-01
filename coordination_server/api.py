@@ -2,12 +2,15 @@
 
 import argparse
 import base64
+import getpass
 import hashlib
 import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
+import sys
 import time
 from contextlib import closing
 from http import HTTPStatus
@@ -19,6 +22,10 @@ LEASE_MS = 90_000
 IDLE_MS = 45_000
 ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status)")
 SETUP_ROUTE = re.compile(r"/v1/bots/(create|setup-check)")
+LOGIN_ROUTE = "/v1/bots/login"
+LOGIN_FAILURES = 5
+LOGIN_WINDOW_MS = 15 * 60_000
+SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}
 MAX_BODY = 1024
 
 
@@ -46,6 +53,35 @@ def setup_token_for(enrollment_key):
     return hmac.new(enrollment_key, b"bot-setup-v1", hashlib.sha256).hexdigest()
 
 
+def hash_password(password, salt=None):
+    """Returns a scrypt hash that needs no quoting in a Compose .env file (no $ characters)."""
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, **SCRYPT, maxmem=64 * 1024 * 1024, dklen=32)
+    return f"scrypt:{SCRYPT['n']}:{SCRYPT['r']}:{SCRYPT['p']}:{salt.hex()}:{digest.hex()}"
+
+
+def check_password(password, stored):
+    try:
+        scheme, n, r, p, salt, expected = stored.split(":")
+        if scheme != "scrypt":
+            return False
+        digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p),
+                                maxmem=64 * 1024 * 1024, dklen=32)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), expected)
+
+
+def valid_password_hash(stored):
+    parts = stored.split(":")
+    if len(parts) != 6 or parts[0] != "scrypt" or not all(part.isdigit() for part in parts[1:4]):
+        return False
+    try:
+        return len(bytes.fromhex(parts[4])) >= 16 and len(bytes.fromhex(parts[5])) == 32
+    except ValueError:
+        return False
+
+
 def encode_code(prefix, payload):
     data = json.dumps(payload, separators=(",", ":")).encode()
     return prefix + base64.urlsafe_b64encode(data).decode().rstrip("=")
@@ -65,6 +101,14 @@ class Reservations:
                     request_id TEXT,
                     lease_until_ms INTEGER,
                     finished_id TEXT
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    failures INTEGER NOT NULL,
+                    window_start_ms INTEGER NOT NULL,
+                    locked_until_ms INTEGER
                 )
             """)
             db.execute("""
@@ -127,6 +171,29 @@ class Reservations:
             """, (last, request_id, bot_id))
 
 
+    def login(self, check):
+        """Runs one password check under a server-wide limit on failed attempts."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock_ms()
+            row = db.execute("SELECT * FROM login_attempts WHERE id = 1").fetchone()
+            failures, window_start = (0, now) if row is None else (row["failures"], row["window_start_ms"])
+            if row is not None and row["locked_until_ms"] is not None and row["locked_until_ms"] > now:
+                raise APIError(HTTPStatus.TOO_MANY_REQUESTS, "locked")
+            if now - window_start >= LOGIN_WINDOW_MS:
+                failures, window_start = 0, now
+            if check():
+                db.execute("DELETE FROM login_attempts")
+                return True
+            failures += 1
+            locked = now + LOGIN_WINDOW_MS if failures >= LOGIN_FAILURES else None
+            db.execute("""
+                INSERT INTO login_attempts (id, failures, window_start_ms, locked_until_ms) VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET failures = excluded.failures,
+                    window_start_ms = excluded.window_start_ms, locked_until_ms = excluded.locked_until_ms
+            """, (0 if locked else failures, now if locked else window_start, locked))
+            return False
+
     @staticmethod
     def manual_value(db, bot_id):
         row = db.execute("""
@@ -186,12 +253,25 @@ def respond(start_response, status, body=None):
     return [] if payload is None else [payload]
 
 
-def create_app(db_path, key, clock_ms=None, enrollment_key=None):
+def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=None):
     if len(key) != 32:
         raise ValueError("The server key must contain 32 random bytes")
     if enrollment_key is not None and len(enrollment_key) != 32:
         raise ValueError("The enrollment key must contain 32 random bytes")
+    if password_hash is not None and not valid_password_hash(password_hash):
+        raise ValueError("The server password hash must come from the hash-password command")
     reservations = Reservations(db_path, clock_ms)
+
+    def login(environ, start_response):
+        # Password sign-in hands out the same setup token as a setup code, so it needs both settings.
+        if enrollment_key is None or password_hash is None:
+            raise APIError(HTTPStatus.NOT_FOUND, "not_found")
+        body = read_body(environ)
+        if set(body) != {"password"} or not isinstance(body["password"], str) or len(body["password"]) > 256:
+            raise ValueError("Expected a password")
+        if not reservations.login(lambda: check_password(body["password"], password_hash)):
+            raise APIError(HTTPStatus.UNAUTHORIZED, "unauthorized")
+        return respond(start_response, HTTPStatus.OK, {"token": setup_token_for(enrollment_key)})
 
     def setup(environ, start_response, operation):
         # Without an enrollment key, records can only be created from the server's command line.
@@ -215,10 +295,13 @@ def create_app(db_path, key, clock_ms=None, enrollment_key=None):
                 return respond(start_response, HTTPStatus.OK, {"status": "ok"})
             match = ROUTE.fullmatch(environ["PATH_INFO"])
             setup_match = SETUP_ROUTE.fullmatch(environ["PATH_INFO"])
-            if (match is None and setup_match is None) or environ["REQUEST_METHOD"] != "POST":
+            is_login = environ["PATH_INFO"] == LOGIN_ROUTE
+            if (match is None and setup_match is None and not is_login) or environ["REQUEST_METHOD"] != "POST":
                 raise APIError(HTTPStatus.NOT_FOUND, "not_found")
             if environ.get("wsgi.url_scheme") != "https":
                 raise APIError(HTTPStatus.BAD_REQUEST, "https_required")
+            if is_login:
+                return login(environ, start_response)
             if setup_match is not None:
                 return setup(environ, start_response, setup_match.group(1))
             bot_id, operation = match.groups()
@@ -285,18 +368,47 @@ def enrollment_key_from_environment():
     return hex_key("BOT_ENROLLMENT_KEY", required=False)
 
 
+def password_hash_from_environment():
+    value = os.environ.get("BOT_SERVER_PASSWORD_HASH", "").strip()
+    if not value:
+        return None
+    if not valid_password_hash(value):
+        raise SystemExit("BOT_SERVER_PASSWORD_HASH must be the full line printed by the hash-password command.")
+    return value
+
+
 def from_environment():
     return create_app(os.environ["BOT_COORDINATION_DB"], key_from_environment(),
-                      enrollment_key=enrollment_key_from_environment())
+                      enrollment_key=enrollment_key_from_environment(),
+                      password_hash=password_hash_from_environment())
+
+
+def read_new_password(from_stdin):
+    if from_stdin:
+        password = sys.stdin.readline().rstrip("\n")
+    else:
+        password = getpass.getpass("Server password: ")
+        if getpass.getpass("Repeat password: ") != password:
+            raise SystemExit("The passwords didn't match.")
+    if len(password) < 12:
+        raise SystemExit("Use a password of at least 12 characters.")
+    if len(password) > 256:
+        raise SystemExit("Use a password of at most 256 characters.")
+    return password
 
 
 def main():
     parser = argparse.ArgumentParser(description="Issue shared Bot credentials.")
-    parser.add_argument("command", choices=["issue", "setup-code"],
+    parser.add_argument("command", choices=["issue", "setup-code", "hash-password"],
                         help="issue: a code for one new shared Bot. setup-code: a code that lets an iPhone "
-                             "create shared Bot records itself (requires BOT_ENROLLMENT_KEY).")
+                             "create shared Bot records itself (requires BOT_ENROLLMENT_KEY). hash-password: "
+                             "the BOT_SERVER_PASSWORD_HASH line for signing in from the app.")
     parser.add_argument("--server", help="HTTPS server address to include in the code")
+    parser.add_argument("--stdin", action="store_true", help="hash-password: read the password from standard input")
     args = parser.parse_args()
+    if args.command == "hash-password":
+        print("BOT_SERVER_PASSWORD_HASH=" + hash_password(read_new_password(args.stdin)))
+        return
     if args.command == "setup-code" and not args.server:
         parser.error("setup-code requires --server")
     if args.server:

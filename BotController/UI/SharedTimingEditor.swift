@@ -9,6 +9,8 @@ struct SharedTimingEditor: View {
     @State private var token = ""
     @State private var enrollment = ""
     @State private var setupCode = ""
+    @State private var setupServer = ""
+    @State private var password = ""
     @State private var exportCode: String?
     @State private var created = false
     @State private var progress: String?
@@ -19,6 +21,7 @@ struct SharedTimingEditor: View {
         self.model = model
         _server = State(initialValue: device.sharedBot?.server.absoluteString ?? "")
         _sharedID = State(initialValue: device.sharedBot?.sharedID.uuidString.lowercased() ?? "")
+        _setupServer = State(initialValue: device.sharedBot?.server.absoluteString ?? "")
     }
 
     private var saving: Bool { progress != nil }
@@ -92,16 +95,28 @@ struct SharedTimingEditor: View {
             .disabled(saving)
         } else {
             Section {
-                SecureField("Paste server setup code", text: $setupCode)
+                TextField("Server address, like https://example.com", text: $setupServer)
+                    .textContentType(.URL)
+                    .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Save server setup", systemImage: "checkmark.shield") { saveSetup() }
+                SecureField("Server password", text: $password)
+                    .textContentType(.password)
+                Button("Add server", systemImage: "server.rack") { signIn() }
                     .frame(minHeight: 44)
-                    .disabled(setupCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(setupServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                DisclosureGroup("Use a setup code instead") {
+                    SecureField("Paste server setup code", text: $setupCode)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Save server setup", systemImage: "checkmark.shield") { saveSetup() }
+                        .frame(minHeight: 44)
+                        .disabled(setupCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             } header: {
                 Text("New shared Bot")
             } footer: {
-                Text("One-time setup for this iPhone. It lets you create shared records for new Bots without using the server’s command line.")
+                Text("One-time setup for this iPhone. After you add the server, you can create shared records for new Bots here. The password isn’t stored.")
             }
             .disabled(saving)
         }
@@ -167,6 +182,13 @@ struct SharedTimingEditor: View {
             } catch {
                 issue = error.localizedDescription
             }
+        }
+    }
+
+    private func signIn() {
+        run("Signing in…") {
+            try await model.signIn(server: setupServer, password: password)
+            password = ""
         }
     }
 

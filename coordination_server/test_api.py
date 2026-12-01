@@ -1,13 +1,40 @@
+import base64
 import io
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
-from coordination_server.api import IDLE_MS, LEASE_MS, create_app, token_for
+from coordination_server.api import IDLE_MS, LEASE_MS, create_app, setup_token_for, token_for
+
+
+def call(app, path, *, token, scheme="https", body=b"{}"):
+    environ = {
+        "PATH_INFO": path,
+        "REQUEST_METHOD": "POST",
+        "wsgi.url_scheme": scheme,
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(body)),
+        "HTTP_AUTHORIZATION": "Bearer " + token,
+        "wsgi.input": io.BytesIO(body),
+    }
+    response = []
+    data = b"".join(app(environ, lambda status, headers: response.append(status)))
+    return int(response[0].split()[0]), json.loads(data) if data else None
+
+
+def decode_code(output, prefix):
+    line = output.strip()
+    assert line.startswith(prefix), line
+    encoded = line[len(prefix):]
+    return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
 
 
 class CoordinationTests(unittest.TestCase):
@@ -141,6 +168,67 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.request("claim", "bad")[0], 400)
         self.assertEqual(self.request("finish", str(uuid4()), possible_write="true")[0], 400)
         self.assertEqual(self.request("on", str(uuid4()))[0], 404)
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.key = bytes(range(32))
+        self.enrollment_key = bytes(range(32, 64))
+        self.db = Path(self.tmp.name) / "coordination.sqlite"
+        self.app = create_app(self.db, self.key, enrollment_key=self.enrollment_key)
+        self.setup_token = setup_token_for(self.enrollment_key)
+
+    def test_create_returns_a_working_record_without_storing_it(self):
+        self.assertEqual(call(self.app, "/v1/bots/setup-check", token=self.setup_token)[0], 204)
+        status, created = call(self.app, "/v1/bots/create", token=self.setup_token)
+        self.assertEqual(status, 201)
+        self.assertEqual(set(created), {"id", "token"})
+        self.assertEqual(created["token"], token_for(self.key, created["id"]))
+        verify = call(self.app, f"/v1/bots/{created['id']}/verify", token=created["token"])
+        self.assertEqual(verify[0], 204)
+        other = call(self.app, "/v1/bots/create", token=self.setup_token)[1]
+        self.assertNotEqual(other["id"], created["id"])
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bots").fetchone()[0], 0)
+
+    def test_setup_requires_the_enrollment_token_and_https(self):
+        bot_token = token_for(self.key, str(uuid4()))
+        for path in ("/v1/bots/create", "/v1/bots/setup-check"):
+            self.assertEqual(call(self.app, path, token="wrong")[0], 401)
+            self.assertEqual(call(self.app, path, token=bot_token)[0], 401)
+            self.assertEqual(call(self.app, path, token=self.setup_token, scheme="http")[0], 400)
+            self.assertEqual(call(self.app, path, token=self.setup_token, body=b'{"name":"x"}')[0], 400)
+        # The setup token is not a Bot token.
+        self.assertEqual(call(self.app, f"/v1/bots/{uuid4()}/verify", token=self.setup_token)[0], 401)
+
+    def test_setup_is_disabled_without_an_enrollment_key(self):
+        app = create_app(self.db, self.key)
+        self.assertEqual(call(app, "/v1/bots/create", token=self.setup_token)[0], 404)
+        self.assertEqual(call(app, "/v1/bots/setup-check", token=self.setup_token)[0], 404)
+
+    def test_command_line_codes(self):
+        root = Path(__file__).resolve().parent.parent
+        env = dict(os.environ, BOT_COORDINATION_KEY=self.key.hex(), BOT_ENROLLMENT_KEY=self.enrollment_key.hex())
+
+        def run(*args, environment=env):
+            return subprocess.run([sys.executable, "-m", "coordination_server.api", *args], cwd=root,
+                                  env=environment, capture_output=True, text=True)
+
+        setup = run("setup-code", "--server", "https://timing.example.com")
+        self.assertEqual(setup.returncode, 0, setup.stderr)
+        self.assertEqual(decode_code(setup.stdout, "bot-controller-server-v1:"),
+                         {"server": "https://timing.example.com", "token": self.setup_token})
+        issued = decode_code(run("issue", "--server", "https://timing.example.com").stdout, "bot-controller-v1:")
+        self.assertEqual(issued["token"], token_for(self.key, issued["id"]))
+        self.assertNotEqual(run("setup-code").returncode, 0)
+        self.assertNotEqual(run("setup-code", "--server", "http://timing.example.com").returncode, 0)
+        without = dict(env)
+        del without["BOT_ENROLLMENT_KEY"]
+        disabled = run("setup-code", "--server", "https://timing.example.com", environment=without)
+        self.assertNotEqual(disabled.returncode, 0)
+        self.assertIn("BOT_ENROLLMENT_KEY", disabled.stderr)
 
 
 if __name__ == "__main__":

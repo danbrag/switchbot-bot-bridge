@@ -8,8 +8,10 @@ struct SharedTimingEditor: View {
     @State private var sharedID: String
     @State private var token = ""
     @State private var enrollment = ""
+    @State private var setupCode = ""
     @State private var exportCode: String?
-    @State private var saving = false
+    @State private var created = false
+    @State private var progress: String?
     @State private var issue: String?
 
     init(device: DeviceRecord, model: AppModel) {
@@ -19,59 +21,29 @@ struct SharedTimingEditor: View {
         _sharedID = State(initialValue: device.sharedBot?.sharedID.uuidString.lowercased() ?? "")
     }
 
+    private var saving: Bool { progress != nil }
+    private var linked: Bool { device.sharedBot != nil || created }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    SecureField("Paste enrollment code", text: $enrollment)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    DisclosureGroup("Enter credentials individually") {
-                        TextField("HTTPS server address", text: $server)
-                            .textContentType(.URL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        TextField("Shared Bot ID", text: $sharedID)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Access token", text: $token)
-                            .textInputAutocapitalization(.never)
-                    }
-                } footer: {
-                    Text("This code links the Bot you selected, \(device.labels.name), to its shared record. Confirm it’s the same physical Bot on both iPhones.")
+                if !linked {
+                    createSection
                 }
-                .disabled(saving)
-                if let settings = device.sharedBot {
-                    Section {
-                        if let exportCode {
-                            ShareLink(item: exportCode) {
-                                Label("Share enrollment code", systemImage: "square.and.arrow.up")
-                                    .frame(minHeight: 44)
-                            }
-                        } else {
-                            Button("Prepare enrollment code", systemImage: "square.and.arrow.up") {
-                                do {
-                                    exportCode = try model.enrollmentCode(for: settings)
-                                } catch {
-                                    issue = error.localizedDescription
-                                }
-                            }
-                            .frame(minHeight: 44)
-                        }
-                    } footer: {
-                        Text("Send the code privately to the person enrolling this Bot. It contains the Bot’s access token.")
-                    }
-                    .disabled(saving)
+                if !created {
+                    joinSection
                 }
-                if saving {
-                    ProgressView("Checking the server…")
+                if linked {
+                    shareSection
+                }
+                if let progress {
+                    ProgressView(progress)
                 }
                 if let issue {
                     Label(issue, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                 }
-                if device.sharedBot != nil {
+                if device.sharedBot != nil && !created {
                     Section {
                         Button("Turn off shared timing", role: .destructive) {
                             do {
@@ -92,34 +64,136 @@ struct SharedTimingEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(saving)
+                    Button(created ? "Done" : "Cancel") { dismiss() }.disabled(saving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .disabled(saving || (enrollment.isEmpty && (server.isEmpty || sharedID.isEmpty || token.isEmpty)))
+                if !created {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { save() }
+                            .disabled(saving || (enrollment.isEmpty && (server.isEmpty || sharedID.isEmpty || token.isEmpty)))
+                    }
                 }
             }
         }
         .interactiveDismissDisabled(saving)
     }
 
-    private func save() {
-        saving = true
+    @ViewBuilder private var createSection: some View {
+        if let setup = model.serverSetup {
+            Section {
+                Button("Create shared record", systemImage: "plus.circle") { create() }
+                    .frame(minHeight: 44)
+                Button("Remove server setup", role: .destructive) { model.removeServerSetup() }
+                    .frame(minHeight: 44)
+            } header: {
+                Text("New shared Bot")
+            } footer: {
+                Text("Creates a record for \(device.labels.name) on \(setup.server.host() ?? "the server"). Do this on one iPhone only, then share its code with the other iPhone.")
+            }
+            .disabled(saving)
+        } else {
+            Section {
+                SecureField("Paste server setup code", text: $setupCode)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save server setup", systemImage: "checkmark.shield") { saveSetup() }
+                    .frame(minHeight: 44)
+                    .disabled(setupCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("New shared Bot")
+            } footer: {
+                Text("One-time setup for this iPhone. It lets you create shared records for new Bots without using the server’s command line.")
+            }
+            .disabled(saving)
+        }
+    }
+
+    private var joinSection: some View {
+        Section {
+            SecureField("Paste enrollment code", text: $enrollment)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            DisclosureGroup("Enter credentials individually") {
+                TextField("HTTPS server address", text: $server)
+                    .textContentType(.URL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Shared Bot ID", text: $sharedID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Access token", text: $token)
+                    .textInputAutocapitalization(.never)
+            }
+        } header: {
+            Text(device.sharedBot == nil ? "Join an existing shared Bot" : "Link a different shared record")
+        } footer: {
+            Text("This code links the Bot you selected, \(device.labels.name), to its shared record. Confirm it’s the same physical Bot on both iPhones.")
+        }
+        .disabled(saving)
+    }
+
+    private var shareSection: some View {
+        Section {
+            if let exportCode {
+                ShareLink(item: exportCode) {
+                    Label("Share enrollment code", systemImage: "square.and.arrow.up")
+                        .frame(minHeight: 44)
+                }
+            } else if let settings = device.sharedBot {
+                Button("Prepare enrollment code", systemImage: "square.and.arrow.up") {
+                    do {
+                        exportCode = try model.enrollmentCode(for: settings)
+                    } catch {
+                        issue = error.localizedDescription
+                    }
+                }
+                .frame(minHeight: 44)
+            }
+        } header: {
+            if created { Text("Shared record created") }
+        } footer: {
+            Text("Send the code privately to the other iPhone, for example with AirDrop, and paste it under Join an existing shared Bot for the same physical Bot. It contains the Bot’s access token.")
+        }
+        .disabled(saving)
+    }
+
+    private func run(_ label: String, _ work: @escaping @MainActor () async throws -> Void) {
+        progress = label
         issue = nil
         Task { @MainActor in
-            defer { saving = false }
+            defer { progress = nil }
             do {
-                if !enrollment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let entry = try BotEnrollment.decode(enrollment)
-                    try await model.enableSharedTiming(device.id, server: entry.server,
-                                                       sharedID: entry.id.uuidString, token: entry.token)
-                } else {
-                    try await model.enableSharedTiming(device.id, server: server, sharedID: sharedID, token: token)
-                }
-                dismiss()
+                try await work()
             } catch {
                 issue = error.localizedDescription
             }
+        }
+    }
+
+    private func saveSetup() {
+        run("Checking the setup code…") {
+            try await model.saveServerSetup(setupCode)
+            setupCode = ""
+        }
+    }
+
+    private func create() {
+        run("Creating shared record…") {
+            exportCode = try await model.createSharedRecord(for: device.id)
+            created = true
+        }
+    }
+
+    private func save() {
+        run("Checking the server…") {
+            if !enrollment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let entry = try BotEnrollment.decode(enrollment)
+                try await model.enableSharedTiming(device.id, server: entry.server,
+                                                   sharedID: entry.id.uuidString, token: entry.token)
+            } else {
+                try await model.enableSharedTiming(device.id, server: server, sharedID: sharedID, token: token)
+            }
+            dismiss()
         }
     }
 }

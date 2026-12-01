@@ -7,3 +7,5 @@ Per-Bot thermostat wake setting offered during setup. Supports a verified single
 Background Shortcut actuation and optional shared timing for multiple iPhones using a per-Bot HTTPS reservation and activity service.
 
 Manual ON/OFF reports, shareable per-Bot enrollment codes, and portable Docker images for the coordination service.
+
+In-app shared Bot creation: a one-time server setup code per iPhone and a **Create shared record** button, enabled by an optional server enrollment key.

@@ -1,6 +1,6 @@
 services:
   timing:
-    image: bot-controller-timing:${BOT_TIMING_TAG:-0.2.0-amd64}
+    image: bot-controller-timing:${BOT_TIMING_TAG:-0.3.0-amd64}
     pull_policy: never
     init: true
     restart: unless-stopped
@@ -10,6 +10,8 @@ services:
       - no-new-privileges:true
     environment:
       BOT_COORDINATION_KEY: ${BOT_COORDINATION_KEY:?Set BOT_COORDINATION_KEY in .env}
+      # Optional. Set it to let iPhones create shared Bot records with a setup code.
+      BOT_ENROLLMENT_KEY: ${BOT_ENROLLMENT_KEY:-}
     ports:
       - "127.0.0.1:8789:8789"
     tmpfs:

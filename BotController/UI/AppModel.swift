@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var didScan = false
     private(set) var work: Work?
     private(set) var storageIssue: String?
+    /// Lets this iPhone create shared Bot records. Saved in the Keychain, never in device records.
+    private(set) var serverSetup: ServerSetup?
     var errorMessage: String?
 
     init(store: DeviceStore?, coordinator: CommandCoordinator?, discovery: any BotDiscovery,
@@ -32,6 +34,7 @@ final class AppModel {
         self.discovery = discovery
         self.simulated = simulated
         self.storageIssue = storageIssue
+        serverSetup = simulated ? nil : ServerSetup.saved()
 
         discovery.onState = { [weak self] state in
             guard let self else { return }
@@ -175,6 +178,29 @@ final class AppModel {
         }
         try? await coordinator?.refreshManualState(for: id)
         refresh()
+    }
+
+    func saveServerSetup(_ code: String) async throws {
+        guard !simulated else { throw StoreError.unavailable }
+        let setup = try ServerSetup.decode(code)
+        try await SharedBotAPI().checkSetup(setup)
+        try Task.checkCancellation()
+        try setup.save()
+        serverSetup = setup
+    }
+
+    func removeServerSetup() {
+        ServerSetup.remove()
+        serverSetup = nil
+    }
+
+    /// Creates a shared record for this Bot and links it. Returns the code to send to the other iPhone.
+    func createSharedRecord(for id: UUID) async throws -> String {
+        guard !simulated, let serverSetup else { throw SharedBotError.invalidSetup }
+        let enrollment = try await SharedBotAPI().createSharedBot(serverSetup)
+        try await enableSharedTiming(id, server: enrollment.server, sharedID: enrollment.id.uuidString,
+                                     token: enrollment.token)
+        return try enrollment.code()
     }
 
     func disableSharedTiming(_ id: UUID) throws {

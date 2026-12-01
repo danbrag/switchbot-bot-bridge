@@ -32,6 +32,27 @@ struct SharedBotSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// Text codes are a prefix followed by unpadded base64url JSON, matching the server's command line.
+private enum CodeFormat {
+    static func encode<T: Encodable>(_ value: T, prefix: String) throws -> String {
+        prefix + (try JSONEncoder().encode(value)).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from raw: String, prefix: String) -> T? {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard input.hasPrefix(prefix), input.utf8.count <= 4096 else { return nil }
+        var encoded = String(input.dropFirst(prefix.count))
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
 struct BotEnrollment: Codable, Equatable, Sendable {
     private static let prefix = "bot-controller-v1:"
 
@@ -40,23 +61,49 @@ struct BotEnrollment: Codable, Equatable, Sendable {
     let token: String
 
     func code() throws -> String {
-        Self.prefix + (try JSONEncoder().encode(self)).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        try CodeFormat.encode(self, prefix: Self.prefix)
     }
 
     static func decode(_ raw: String) throws -> Self {
-        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard input.hasPrefix(prefix), input.utf8.count <= 4096 else { throw SharedBotError.invalidEnrollment }
-        var encoded = String(input.dropFirst(prefix.count))
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
-        guard let data = Data(base64Encoded: encoded), let entry = try? JSONDecoder().decode(Self.self, from: data),
+        guard let entry = CodeFormat.decode(Self.self, from: raw, prefix: prefix),
               let server = try? SharedBotSettings.serverURL(entry.server),
               let token = try? SharedBotSettings.accessToken(entry.token) else { throw SharedBotError.invalidEnrollment }
         return Self(server: server.absoluteString, id: entry.id, token: token)
+    }
+}
+
+/// Lets this iPhone create shared Bot records on the server. Issued once by `setup-code`.
+struct ServerSetup: Codable, Equatable, Sendable {
+    private static let prefix = "bot-controller-server-v1:"
+
+    let server: URL
+    let token: String
+
+    private struct Entry: Codable {
+        let server: String
+        let token: String
+    }
+
+    static func decode(_ raw: String) throws -> Self {
+        guard let entry = CodeFormat.decode(Entry.self, from: raw, prefix: prefix),
+              let server = try? SharedBotSettings.serverURL(entry.server),
+              let token = try? SharedBotSettings.accessToken(entry.token) else { throw SharedBotError.invalidSetup }
+        return Self(server: server, token: token)
+    }
+
+    private static let account = "server-setup"
+
+    static func saved() -> Self? {
+        guard let data = SharedBotCredentials.readData(account: account) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func save() throws {
+        try SharedBotCredentials.saveData(try JSONEncoder().encode(self), account: Self.account)
+    }
+
+    static func remove() {
+        SharedBotCredentials.delete(account: account)
     }
 }
 
@@ -71,11 +118,14 @@ struct SharedBotLease: Sendable {
 }
 
 enum SharedBotError: LocalizedError {
-    case invalidEnrollment, invalidServer, invalidID, invalidToken, keychain, rejected, busy, expired, unavailable
+    case invalidEnrollment, invalidSetup, setupRejected, invalidServer, invalidID, invalidToken, keychain, rejected, busy,
+         expired, unavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidEnrollment: "Enter a complete Bot Controller enrollment code."
+        case .invalidSetup: "Enter a complete server setup code. It starts with bot-controller-server-v1."
+        case .setupRejected: "The server rejected this setup code, or in-app Bot creation is turned off on the server."
         case .invalidServer: "Enter an HTTPS address for the coordination server."
         case .invalidID: "Enter the shared Bot ID issued for this physical Bot."
         case .invalidToken: "Enter the 64-character access token issued for this shared Bot."
@@ -89,35 +139,52 @@ enum SharedBotError: LocalizedError {
 }
 
 enum SharedBotCredentials {
-    private static func query(_ id: UUID) -> [String: Any] {
+    private static func query(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "BotController.SharedCommandTiming",
-            kSecAttrAccount as String: id.uuidString
+            kSecAttrAccount as String: account
         ]
     }
 
     static func save(_ token: String, for id: UUID) throws {
-        var request = query(id)
+        var request = query(id.uuidString)
         request[kSecValueData as String] = Data(token.utf8)
         request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw SharedBotError.keychain }
     }
 
     static func read(_ id: UUID) throws -> String {
-        var request = query(id)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess,
-              let data = value as? Data, let token = String(data: data, encoding: .utf8) else {
+        guard let data = readData(account: id.uuidString), let token = String(data: data, encoding: .utf8) else {
             throw SharedBotError.keychain
         }
         return token
     }
 
     static func delete(_ id: UUID) {
-        SecItemDelete(query(id) as CFDictionary)
+        delete(account: id.uuidString)
+    }
+
+    /// Replaces any existing item for the account.
+    static func saveData(_ data: Data, account: String) throws {
+        delete(account: account)
+        var request = query(account)
+        request[kSecValueData as String] = data
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw SharedBotError.keychain }
+    }
+
+    static func readData(account: String) -> Data? {
+        var request = query(account)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess else { return nil }
+        return value as? Data
+    }
+
+    static func delete(account: String) {
+        SecItemDelete(query(account) as CFDictionary)
     }
 }
 
@@ -202,6 +269,50 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging {
         return URLSession(configuration: settings, delegate: RejectRedirects(), delegateQueue: nil)
     }()
 
+    private struct CreatedRecord: Decodable {
+        let id: UUID
+        let token: String
+    }
+
+    /// Confirms a setup code without creating anything.
+    func checkSetup(_ setup: ServerSetup) async throws {
+        _ = try await setupRequest("setup-check", setup: setup, expectedStatus: 204)
+    }
+
+    /// Creates a new shared Bot record. Nothing is stored on the server until a phone uses it.
+    func createSharedBot(_ setup: ServerSetup) async throws -> BotEnrollment {
+        let data = try await setupRequest("create", setup: setup, expectedStatus: 201)
+        guard let record = try? JSONDecoder().decode(CreatedRecord.self, from: data),
+              let token = try? SharedBotSettings.accessToken(record.token) else { throw SharedBotError.unavailable }
+        return BotEnrollment(server: setup.server.absoluteString, id: record.id, token: token)
+    }
+
+    private func setupRequest(_ operation: String, setup: ServerSetup, expectedStatus: Int) async throws -> Data {
+        var request = URLRequest(url: setup.server.appending(path: "v1/bots").appending(path: operation))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(setup.token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await send(request)
+        switch response.statusCode {
+        case expectedStatus: return data
+        case 401, 403, 404: throw SharedBotError.setupRejected
+        default: throw SharedBotError.unavailable
+        }
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch {
+            try Task.checkCancellation()
+            throw SharedBotError.unavailable
+        }
+        guard let http = response as? HTTPURLResponse, data.count <= 4096 else { throw SharedBotError.unavailable }
+        return (data, http)
+    }
+
     func verify(_ settings: SharedBotSettings, token: String) async throws {
         _ = try await request("verify", settings: settings, token: token,
                               body: Data("{}".utf8), expectedStatus: 204)
@@ -253,14 +364,7 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = body
 
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await Self.session.data(for: request)
-        } catch {
-            try Task.checkCancellation()
-            throw SharedBotError.unavailable
-        }
-        guard let http = response as? HTTPURLResponse, data.count <= 4096 else { throw SharedBotError.unavailable }
+        let (data, http) = try await send(request)
         switch http.statusCode {
         case expectedStatus: return data
         case 401, 403: throw SharedBotError.rejected

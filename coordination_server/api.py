@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 LEASE_MS = 90_000
 IDLE_MS = 45_000
 ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status)")
+SETUP_ROUTE = re.compile(r"/v1/bots/(create|setup-check)")
 MAX_BODY = 1024
 
 
@@ -39,6 +40,15 @@ def canonical_id(value):
 
 def token_for(key, bot_id):
     return hmac.new(key, ("bot-coordination-v1:" + bot_id).encode(), hashlib.sha256).hexdigest()
+
+
+def setup_token_for(enrollment_key):
+    return hmac.new(enrollment_key, b"bot-setup-v1", hashlib.sha256).hexdigest()
+
+
+def encode_code(prefix, payload):
+    data = json.dumps(payload, separators=(",", ":")).encode()
+    return prefix + base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
 class Reservations:
@@ -176,20 +186,41 @@ def respond(start_response, status, body=None):
     return [] if payload is None else [payload]
 
 
-def create_app(db_path, key, clock_ms=None):
+def create_app(db_path, key, clock_ms=None, enrollment_key=None):
     if len(key) != 32:
         raise ValueError("The server key must contain 32 random bytes")
+    if enrollment_key is not None and len(enrollment_key) != 32:
+        raise ValueError("The enrollment key must contain 32 random bytes")
     reservations = Reservations(db_path, clock_ms)
+
+    def setup(environ, start_response, operation):
+        # Without an enrollment key, records can only be created from the server's command line.
+        if enrollment_key is None:
+            raise APIError(HTTPStatus.NOT_FOUND, "not_found")
+        supplied = environ.get("HTTP_AUTHORIZATION", "").encode("utf-8")
+        expected = ("Bearer " + setup_token_for(enrollment_key)).encode()
+        if not hmac.compare_digest(supplied, expected):
+            raise APIError(HTTPStatus.UNAUTHORIZED, "unauthorized")
+        if read_body(environ):
+            raise ValueError("Unexpected field")
+        if operation == "setup-check":
+            return respond(start_response, HTTPStatus.NO_CONTENT)
+        # Tokens are derived from the server key, so a new record needs no storage until it's used.
+        bot_id = str(uuid4())
+        return respond(start_response, HTTPStatus.CREATED, {"id": bot_id, "token": token_for(key, bot_id)})
 
     def application(environ, start_response):
         try:
             if environ["PATH_INFO"] == "/healthz" and environ["REQUEST_METHOD"] == "GET":
                 return respond(start_response, HTTPStatus.OK, {"status": "ok"})
             match = ROUTE.fullmatch(environ["PATH_INFO"])
-            if match is None or environ["REQUEST_METHOD"] != "POST":
+            setup_match = SETUP_ROUTE.fullmatch(environ["PATH_INFO"])
+            if (match is None and setup_match is None) or environ["REQUEST_METHOD"] != "POST":
                 raise APIError(HTTPStatus.NOT_FOUND, "not_found")
             if environ.get("wsgi.url_scheme") != "https":
                 raise APIError(HTTPStatus.BAD_REQUEST, "https_required")
+            if setup_match is not None:
+                return setup(environ, start_response, setup_match.group(1))
             bot_id, operation = match.groups()
             canonical_id(bot_id)
             authorization = environ.get("HTTP_AUTHORIZATION", "")
@@ -233,36 +264,58 @@ def create_app(db_path, key, clock_ms=None):
     return application
 
 
-def key_from_environment():
+def hex_key(name, required):
+    value = os.environ.get(name, "")
+    if not value and not required:
+        return None
     try:
-        key = bytes.fromhex(os.environ.get("BOT_COORDINATION_KEY", ""))
+        key = bytes.fromhex(value)
     except ValueError:
         key = b""
     if len(key) != 32:
-        raise SystemExit("Set BOT_COORDINATION_KEY to a secret, random 32-byte value encoded as hex.")
+        raise SystemExit(f"Set {name} to a secret, random 32-byte value encoded as hex.")
     return key
 
 
+def key_from_environment():
+    return hex_key("BOT_COORDINATION_KEY", required=True)
+
+
+def enrollment_key_from_environment():
+    return hex_key("BOT_ENROLLMENT_KEY", required=False)
+
+
 def from_environment():
-    return create_app(os.environ["BOT_COORDINATION_DB"], key_from_environment())
+    return create_app(os.environ["BOT_COORDINATION_DB"], key_from_environment(),
+                      enrollment_key=enrollment_key_from_environment())
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Issue a scoped credential for one shared Bot.")
-    parser.add_argument("command", choices=["issue"])
-    parser.add_argument("--server", help="HTTPS server address for a single enrollment code")
+    parser = argparse.ArgumentParser(description="Issue shared Bot credentials.")
+    parser.add_argument("command", choices=["issue", "setup-code"],
+                        help="issue: a code for one new shared Bot. setup-code: a code that lets an iPhone "
+                             "create shared Bot records itself (requires BOT_ENROLLMENT_KEY).")
+    parser.add_argument("--server", help="HTTPS server address to include in the code")
     args = parser.parse_args()
+    if args.command == "setup-code" and not args.server:
+        parser.error("setup-code requires --server")
     if args.server:
         address = urlsplit(args.server)
         if address.scheme != "https" or not address.hostname or address.username is not None \
                 or address.query or address.fragment:
             parser.error("--server must be an HTTPS address without credentials, a query, or a fragment")
+    if args.command == "setup-code":
+        enrollment_key = enrollment_key_from_environment()
+        if enrollment_key is None:
+            raise SystemExit("Set BOT_ENROLLMENT_KEY to enable in-app Bot creation, then restart the service.")
+        print(encode_code("bot-controller-server-v1:",
+                          {"server": args.server, "token": setup_token_for(enrollment_key)}))
+        return
     key = key_from_environment()
     bot_id = str(uuid4())
     token = token_for(key, bot_id)
     if args.server:
-        payload = json.dumps({"server": args.server, "id": bot_id, "token": token}, separators=(",", ":")).encode()
-        print("bot-controller-v1:" + base64.urlsafe_b64encode(payload).decode().rstrip("="))
+        print(encode_code("bot-controller-v1:", {"server": args.server, "id": bot_id, "token": token}))
     else:
         print("Shared Bot ID:", bot_id)
         print("Access token:", token)

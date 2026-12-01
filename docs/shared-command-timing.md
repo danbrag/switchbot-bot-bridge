@@ -38,6 +38,12 @@ From the dedicated directory, load the copied archive into Docker. This example 
 docker load -i bot-controller-timing-0.4.0-linux-amd64.tar.gz
 ```
 
+Docker now holds the image, so delete the archive and any copied checksum file.
+
+```sh
+rm -f bot-controller-timing-0.4.0-linux-amd64.tar.gz SHA256SUMS
+```
+
 For a fresh service, create a protected `.env` with generated keys. Substitute `0.4.0-arm64` for an ARM host. This command refuses to overwrite an existing file.
 
 ```sh
@@ -90,7 +96,7 @@ docker compose exec timing python -m coordination_server.api issue --server http
 
 The setup code lets a phone create new records, but not read or use existing ones. Password sign-in gives a phone the same setup token. To revoke every trusted phone, replace `BOT_ENROLLMENT_KEY` and run `docker compose up -d`. Bot codes stay valid. Changing the password alone stops new sign-ins but leaves already-trusted phones trusted.
 
-To update, load the new archive, change `BOT_TIMING_TAG` in the existing `.env`, then run `docker compose up -d` from the same directory. Keep the existing key and named volume. When updating to 0.4.0, also copy the new `compose.yaml`, append an enrollment key if `.env` lacks one, and add a password hash as described above.
+To update, load the new archive and delete it, change `BOT_TIMING_TAG` in the existing `.env`, then run `docker compose up -d` from the same directory. Keep the previous image loaded until the new one works, so switching `BOT_TIMING_TAG` back rolls back. Keep the existing key and named volume. When updating to 0.4.0, also copy the new `compose.yaml`, append an enrollment key if `.env` lacks one, and add a password hash as described above.
 
 ```sh
 printf 'BOT_ENROLLMENT_KEY=%s\n' "$(openssl rand -hex 32)" >> .env

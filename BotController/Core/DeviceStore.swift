@@ -173,9 +173,24 @@ struct DeviceStore: Sendable {
                 throw StoreError.duplicateSharedBot
             }
             let previous = devices[index].sharedBot
+            if previous?.sharedID != settings?.sharedID || previous?.server != settings?.server {
+                devices[index].sharedManualState = nil
+            }
             devices[index].sharedBot = settings
             devices[index].sharedTimingNotice = nil
             return previous
+        }
+    }
+
+    func recordManualState(_ id: UUID, state: ManualBotState, shared settings: SharedBotSettings?) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            guard devices[index].sharedBot == settings else { return }
+            if settings == nil {
+                devices[index].manualState = state
+            } else if state.date >= (devices[index].sharedManualState?.date ?? .distantPast) {
+                devices[index].sharedManualState = state
+            }
         }
     }
 

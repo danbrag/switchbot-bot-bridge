@@ -5,3 +5,5 @@ Initial local implementation. Adds nearby Bot discovery, verified GATT setup, se
 Per-Bot thermostat wake setting offered during setup. Supports a verified single-tap command, separate wake history, adjustable wake delay, an updated PRESS confirmation, and dismissible command warnings.
 
 Background Shortcut actuation and optional shared timing for multiple iPhones using a per-Bot HTTPS reservation and activity service.
+
+Manual ON/OFF reports, shareable per-Bot enrollment codes, and portable Docker images for the coordination service.

@@ -142,10 +142,15 @@ struct GetLastCommandIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let store = try AppServices.live.get()
         try store.recoverIfIdle()
+        try? await AppServices.coordinator?.refreshManualState(for: bot.id)
         guard let current = try store.devices().first(where: { $0.id == bot.id }) else { throw StoreError.missingDevice }
         var message = "This iPhone has no acknowledged ON or OFF command for \(current.labels.name) yet."
         if let acknowledged = current.lastAcknowledged {
             message = "Last acknowledged command on this iPhone for \(current.labels.name): \(acknowledged.direction.title) at \(acknowledged.date.formatted(date: .abbreviated, time: .shortened))."
+        }
+        if current.manualStateTakesPrecedence, let manual = current.latestManualState {
+            let time = manual.date.formatted(date: .abbreviated, time: .shortened)
+            message = "\(current.labels.name) was manually reported \(manual.direction.title) at \(time). " + message
         }
         if let attempt = current.latestAttempt, attempt.isPending {
             message += " \(attempt.title) is in progress."

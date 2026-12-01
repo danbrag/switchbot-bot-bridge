@@ -4,49 +4,48 @@ Use this option when multiple iPhones control the same physical SwitchBot. Each 
 
 ## Enroll each physical Bot
 
-1. Issue a **different shared Bot ID and token for each physical Bot** using the server command below. Keep a private mapping of the IDs to physical devices. Duplicate names are fine.
-2. On the first iPhone, open the intended Bot’s **History & details → Shared command timing**. Enter the HTTPS server address, the Bot’s shared ID, and its access token. **Save** checks the credential and links it to that saved Bot.
-3. On the second iPhone, discover and save the same physical Bot over Bluetooth. If several identical Bots are nearby, bring the phone next to the intended one and identify it before linking. Open its **Shared command timing** and enter the exact same address, ID, and token. Each phone keeps the Bluetooth identifier it discovered locally.
-4. Repeat for another Bot with that Bot’s distinct credentials. The app rejects linking one shared record to two saved Bots on the same iPhone. Enable the wake preference on each phone that needs it, with the tap and delay verified on the attached thermostat.
+1. Issue **one code per physical Bot** with the server command below. Keep a private mapping between the codes and the physical devices.
+2. On the first iPhone, discover and save the physical Bot. Open **History & details → Shared command timing**, paste its code, then tap **Save**. The app verifies the credential against the server.
+3. On the second iPhone, discover and save the same physical Bot. On the first phone use **Prepare enrollment code → Share enrollment code** to send the code privately, for example with AirDrop. On the second phone, paste it into **Shared command timing** for the intended Bot and save. The same code can also be used directly from the server.
+4. Repeat with a different code for each additional Bot. Both phones keep their own Bluetooth identifiers. Each phone’s wake preferences remain independently configurable.
 
-App Intents use the saved Bot’s enrollment automatically. The **Get Last Command** action continues to return the iPhone’s local acknowledgment history. A manual touch, a Bot schedule, or a write from the official SwitchBot app is outside the shared timer.
+The code includes the Bot’s scoped access token. The app also accepts the HTTPS address, shared ID, and token individually. Pairing and correct physical selection still happen on the phone.
 
-## Run on a VPS
+## Run the Docker image on a VPS
 
-The service uses Python’s standard library and a single SQLite database. Use a production WSGI server such as Gunicorn behind the VPS’s HTTPS reverse proxy. Keep the WSGI listener on loopback. The example paths below are for a dedicated non-root service account. [Gunicorn deployment](https://gunicorn.org/deploy/) · [SQLite transactions](https://www.sqlite.org/lang_transaction.html)
+Use the Linux image matching the VPS and copy its `.tar.gz` file, [compose.yaml](../coordination_server/compose.yaml), and [.env.example](../coordination_server/.env.example) into a dedicated directory. Both image archives load locally with the tags below.
 
-Place the `coordination_server` directory under `/opt/bot-controller` so the entry point is `/opt/bot-controller/coordination_server/api.py`. Have the service account own a private data directory such as `/var/lib/bot-controller-timing`.
+| VPS architecture | Archive | Image tag |
+|---|---|---|
+| `x86_64` | `bot-controller-timing-0.2.0-linux-amd64.tar.gz` | `bot-controller-timing:0.2.0-amd64` |
+| `aarch64` or `arm64` | `bot-controller-timing-0.2.0-linux-arm64.tar.gz` | `bot-controller-timing:0.2.0-arm64` |
 
-Create a virtual environment for the WSGI runner, then install Gunicorn into that environment.
-
-```sh
-python3 -m venv /opt/bot-controller/.venv
-/opt/bot-controller/.venv/bin/python -m pip install gunicorn
-```
-
-Generate a random 32-byte server key. Store it in the service’s protected environment or secret store. Keep the value out of Git and command arguments.
+On the VPS, print the machine architecture to choose the archive.
 
 ```sh
-openssl rand -hex 32
+uname -m
 ```
 
-Set these environment variables for Gunicorn and use the same key when issuing credentials.
-
-| Variable | Example |
-|---|---|
-| `BOT_COORDINATION_KEY` | The generated hex value |
-| `BOT_COORDINATION_DB` | `/var/lib/bot-controller-timing/timing.sqlite3` |
-
-From `/opt/bot-controller`, start the service with two workers sharing the same SQLite file.
+From the dedicated directory, load the copied archive into Docker. This example uses the x86-64 archive.
 
 ```sh
-/opt/bot-controller/.venv/bin/gunicorn --bind 127.0.0.1:8789 --workers 2 \
-  --forwarded-allow-ips=127.0.0.1 'coordination_server.api:from_environment()'
+docker load -i bot-controller-timing-0.2.0-linux-amd64.tar.gz
 ```
 
-Use the same command as the service’s `ExecStart` to keep it running across reboots. Set a protected `EnvironmentFile` or equivalent secret injection, `WorkingDirectory=/opt/bot-controller`, and the dedicated service user. Keep the database and key on the host. Restarting the process preserves the timing records.
+For a fresh service, create a protected `.env` with a generated key. Substitute `0.2.0-arm64` for an ARM host. This command refuses to overwrite an existing file.
 
-In the HTTPS virtual host for the coordination service, proxy the API to the loopback listener. Replace the forwarded HTTPS headers at the proxy boundary.
+```sh
+(umask 077; set -C; printf 'BOT_TIMING_TAG=0.2.0-amd64\nBOT_COORDINATION_KEY=%s\n' "$(openssl rand -hex 32)" > .env)
+```
+
+Start the local image and inspect its health. Compose stores SQLite in the named `timing-state` volume, runs a non-root user, and binds the upstream port to host loopback.
+
+```sh
+docker compose up -d
+docker compose ps
+```
+
+In the VPS’s HTTPS reverse proxy, send `/v1/bots/` traffic to the loopback upstream. Replace the forwarded HTTPS headers at the proxy boundary. This example uses Nginx running on the host. [Gunicorn reverse proxy reference](https://gunicorn.org/deploy/) · [Docker Compose services](https://docs.docker.com/reference/compose-file/services/)
 
 ```nginx
 location /v1/bots/ {
@@ -61,13 +60,19 @@ location /v1/bots/ {
 }
 ```
 
-From `/opt/bot-controller`, run the credential issuer once for each physical Bot with `BOT_COORDINATION_KEY` set. It prints that Bot’s ID and scoped token. Store those in a password manager and enter them on the participating iPhones.
+Issue a code once for each physical Bot. Replace the example URL with the public HTTPS address of the service.
 
 ```sh
-/opt/bot-controller/.venv/bin/python -m coordination_server.api issue
+docker compose exec timing python -m coordination_server.api issue --server https://timing.example.com
 ```
 
-Keep the server key stable when restarting or replacing processes. A key rotation invalidates issued tokens and requires re-enrollment.
+To update, load the new archive, change `BOT_TIMING_TAG` in the existing `.env`, then run `docker compose up -d` from the same directory. Keep the existing key and named volume. The newer image creates the manual-state table next to existing timing records. If migrating a bare-host installation, preserve the original server key and use an SQLite backup to move the database before enrollment. Key rotation invalidates existing codes and tokens.
+
+## Manual state
+
+After touching the thermostat manually, open **History & details → Record manual state** and choose the state you observed. The app records the time of your entry. For a shared Bot it submits the report to the VPS before saving it locally and resets the shared wake timer. Other participating phones can read the report when opening Bot details, by selecting **Refresh shared manual state**, or through **Get Last Command**. For an unenrolled Bot, the report updates only this iPhone’s timer.
+
+The card labels a newer manual report **Last recorded state**. The last real Bot acknowledgment stays in history. A manual report sends zero BLE commands. If the server rejects it or the request fails, the app keeps the previous record. **Refresh shared manual state** recovers a report the server received when its reply was lost. Motor actions from other apps and touches you have yet to record remain outside the timer.
 
 ## Behavior and failure handling
 
@@ -85,6 +90,6 @@ Run the service’s contract and SQLite concurrency tests from the app repo.
 python3 -m unittest discover -s coordination_server -v
 ```
 
-Local verification covered seven service tests and a loopback HTTPS smoke test with two synthetic clients. The remote VPS and two-iPhone physical setup remain to be verified.
+Verification includes ten service tests, an earlier loopback HTTPS check with synthetic clients, and proxy-facing container tests on both architectures using fresh and retained volumes. The remote VPS and two-iPhone physical setup remain to be verified.
 
 Once the service is reachable through HTTPS, pair two iPhones with one safe Bot and use the same enrollment. Run one command on the first phone, then run one within 45 seconds on the second. The second phone should skip the wake tap even with an empty local history. Trigger simultaneous requests and verify one write sequence and a **Not sent** result on the other phone. Add a second physical Bot with a different ID and confirm its timing is independent. Then test a failed server connection and verify neither phone actuates the shared Bot while unable to claim it. Use the [physical-device checklist](physical-device-checklist.md) for the Bluetooth and Shortcut lifecycle cases.

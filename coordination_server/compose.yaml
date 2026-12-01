@@ -1,0 +1,26 @@
+services:
+  timing:
+    image: bot-controller-timing:${BOT_TIMING_TAG:-0.2.0-amd64}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      BOT_COORDINATION_KEY: ${BOT_COORDINATION_KEY:?Set BOT_COORDINATION_KEY in .env}
+    ports:
+      - "127.0.0.1:8789:8789"
+    tmpfs:
+      - /tmp
+    volumes:
+      - timing-state:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8789/healthz', timeout=2).read()"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+volumes:
+  timing-state:

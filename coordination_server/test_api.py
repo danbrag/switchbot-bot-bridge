@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -96,6 +97,41 @@ class CoordinationTests(unittest.TestCase):
         self.request("finish", first, possible_write=True)
         self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
         self.assertEqual(self.request("claim", str(uuid4()), bot=other_bot)[0], 409)
+
+    def test_manual_state_shares_a_report_and_resets_idle(self):
+        self.assertIsNone(self.request("status", None)[1]["manual_state"])
+        report_id = str(uuid4())
+        status, report = self.request("manual", report_id, direction="off")
+        self.assertEqual(status, 200)
+        self.assertEqual(report["manual_state"], {"id": report_id, "direction": "off", "recorded_ms": self.now})
+        self.assertEqual(self.request("status", None)[1], report)
+        self.assertEqual(self.request("manual", report_id, direction="off")[1], report)
+        self.assertEqual(self.request("manual", report_id, direction="on")[0], 400)
+        self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
+        self.assertIsNone(self.request("status", None, bot=str(uuid4()))[1]["manual_state"])
+
+    def test_manual_state_serializes_with_actuation_and_persists(self):
+        lease, report_id = str(uuid4()), str(uuid4())
+        self.assertEqual(self.request("claim", lease)[0], 200)
+        self.assertEqual(self.request("manual", report_id, direction="on")[0], 409)
+        self.assertEqual(self.request("finish", lease, possible_write=False)[0], 204)
+        self.assertEqual(self.request("manual", report_id, direction="on")[0], 200)
+        self.app = create_app(self.db, self.key, lambda: self.now)
+        self.assertEqual(self.request("status", None)[1]["manual_state"]["id"], report_id)
+
+    def test_existing_timing_database_upgrades_without_erasing_activity(self):
+        legacy = Path(self.tmp.name) / "legacy.sqlite"
+        db = sqlite3.connect(legacy)
+        with db:
+            db.execute("""
+                CREATE TABLE bots (bot_id TEXT PRIMARY KEY, last_possible_ms INTEGER,
+                    request_id TEXT, lease_until_ms INTEGER, finished_id TEXT)
+            """)
+            db.execute("INSERT INTO bots (bot_id, last_possible_ms) VALUES (?, ?)", (self.bot, self.now))
+        db.close()
+        self.app = create_app(legacy, self.key, lambda: self.now)
+        self.assertIsNone(self.request("status", None)[1]["manual_state"])
+        self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
 
     def test_access_and_payload_contract(self):
         self.assertEqual(self.request("claim", str(uuid4()), token="wrong")[0], 401)

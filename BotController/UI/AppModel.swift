@@ -138,6 +138,22 @@ final class AppModel {
         _ = change { try $0.configureWake(id, tap: tap, delay: delay) }
     }
 
+    func recordManualState(_ direction: BotDirection, device id: UUID) async throws {
+        guard let coordinator else { throw StoreError.unavailable }
+        try await coordinator.recordManualState(direction, for: id)
+        refresh()
+    }
+
+    func refreshManualState(for id: UUID) async throws {
+        try await coordinator?.refreshManualState(for: id)
+        refresh()
+    }
+
+    func enrollmentCode(for settings: SharedBotSettings) throws -> String {
+        let token = try SharedBotCredentials.read(settings.credentialID)
+        return try BotEnrollment(server: settings.server.absoluteString, id: settings.sharedID, token: token).code()
+    }
+
     func enableSharedTiming(_ id: UUID, server: String, sharedID: String, token: String) async throws {
         guard !simulated, let store else { throw StoreError.unavailable }
         let address = try SharedBotSettings.serverURL(server)
@@ -157,6 +173,7 @@ final class AppModel {
             SharedBotCredentials.delete(settings.credentialID)
             throw error
         }
+        try? await coordinator?.refreshManualState(for: id)
         refresh()
     }
 

@@ -7,6 +7,8 @@ struct DeviceDetails: View {
     @State private var showLabels = false
     @State private var showRelink = false
     @State private var showSharedTiming = false
+    @State private var showManualState = false
+    @State private var refreshingManualState = false
     @State private var confirmRemoval = false
     @State private var confirmPress = false
 
@@ -69,6 +71,30 @@ struct DeviceDetails: View {
                         .disabled(model.work != nil || model.storageIssue != nil)
                     }
                 }
+                Section {
+                    if let manual = device.latestManualState {
+                        LabeledContent("Manually reported", value: manual.direction.title)
+                        LabeledContent("Reported at", value: manual.date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    if let acknowledged = device.lastAcknowledged {
+                        LabeledContent("Last Bot acknowledgment", value: acknowledged.direction.title)
+                    }
+                    Button("Record manual state", systemImage: "pencil") { showManualState = true }
+                        .frame(minHeight: 44)
+                        .disabled(model.work != nil || model.storageIssue != nil)
+                    if device.sharedBot != nil {
+                        Button("Refresh shared manual state", systemImage: "arrow.clockwise") {
+                            refreshingManualState = true
+                            Task {
+                                defer { refreshingManualState = false }
+                                do { try await model.refreshManualState(for: id) }
+                                catch { model.errorMessage = error.localizedDescription }
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .disabled(refreshingManualState)
+                    }
+                }
                 history(device)
                 Section {
                     Button("Edit name and labels", systemImage: "pencil") { showLabels = true }
@@ -95,6 +121,12 @@ struct DeviceDetails: View {
             }
             .sheet(isPresented: $showSharedTiming) {
                 SharedTimingEditor(device: device, model: model)
+            }
+            .sheet(isPresented: $showManualState) {
+                ManualStateEditor(device: device, model: model)
+            }
+            .task(id: device.sharedBot) {
+                try? await model.refreshManualState(for: id)
             }
             .alert("Send PRESS?", isPresented: $confirmPress) {
                 Button("Send PRESS") { model.send(.press, device: id) }
@@ -156,6 +188,53 @@ struct DeviceDetails: View {
             Text("Command history")
         } footer: {
             if !device.history.isEmpty { Text("Most recent 40 attempts. Connection and reply times are measured separately.") }
+        }
+    }
+}
+
+
+private struct ManualStateEditor: View {
+    let device: DeviceRecord
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
+    @State private var issue: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button("Record ON") { save(.on) }.frame(minHeight: 44)
+                    Button("Record OFF") { save(.off) }.frame(minHeight: 44)
+                } footer: {
+                    Text("Record what you observed on the appliance. This resets the wake timer without sending Bluetooth.")
+                }
+                .disabled(saving)
+                if saving { ProgressView("Saving state…") }
+                if let issue { Label(issue, systemImage: "exclamationmark.circle") }
+            }
+            .navigationTitle("Record manual state")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(saving)
+                }
+            }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func save(_ direction: BotDirection) {
+        saving = true
+        issue = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await model.recordManualState(direction, device: device.id)
+                dismiss()
+            } catch {
+                issue = error.localizedDescription
+            }
         }
     }
 }

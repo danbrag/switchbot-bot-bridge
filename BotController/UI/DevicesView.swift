@@ -201,18 +201,30 @@ private struct DeviceCard: View {
 
     private var acknowledgment: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Last acknowledged command")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(palette.secondary)
-            if let acknowledged = device.lastAcknowledged {
-                Text(acknowledged.direction.title)
+            if device.manualStateTakesPrecedence, let manual = device.latestManualState {
+                Text("Last recorded state")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.secondary)
+                Text(manual.direction.title)
                     .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                Text(acknowledged.date.formatted(date: .abbreviated, time: .shortened))
+                let time = manual.date.formatted(date: .abbreviated, time: .shortened)
+                Text("Manually reported · \(time)")
                     .font(.footnote)
                     .foregroundStyle(palette.secondary)
             } else {
-                Text("Not yet")
-                    .font(.system(.title, design: .rounded).weight(.semibold))
+                Text("Last acknowledged command")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.secondary)
+                if let acknowledged = device.lastAcknowledged {
+                    Text(acknowledged.direction.title)
+                        .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    Text(acknowledged.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote)
+                        .foregroundStyle(palette.secondary)
+                } else {
+                    Text("Not yet")
+                        .font(.system(.title, design: .rounded).weight(.semibold))
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

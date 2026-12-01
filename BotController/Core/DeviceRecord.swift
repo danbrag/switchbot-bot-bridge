@@ -74,6 +74,12 @@ struct AcknowledgedDirection: Codable, Equatable, Sendable {
     let source: CommandSource
 }
 
+struct ManualBotState: Codable, Equatable, Sendable {
+    let id: UUID
+    let direction: BotDirection
+    let date: Date
+}
+
 struct InfoSnapshot: Codable, Equatable, Sendable {
     let info: BotInfo
     let date: Date
@@ -111,6 +117,8 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
     var dismissedWarningIDs: Set<UUID>?
     var sharedBot: SharedBotSettings?
     var sharedTimingNotice: String?
+    var manualState: ManualBotState?
+    var sharedManualState: ManualBotState?
     // Retained independently of the bounded history. Info and failed writes cannot hide it.
     var latestPhysicalUncertainty: CommandAttempt?
 
@@ -119,14 +127,25 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
             Self.wakeDelayRange.upperBound)
     }
 
+    var latestManualState: ManualBotState? {
+        [manualState, sharedManualState].compactMap { $0 }.max { $0.date < $1.date }
+    }
+
+    var manualStateTakesPrecedence: Bool {
+        (latestManualState?.date ?? .distantPast) > (lastAcknowledged?.date ?? .distantPast)
+    }
+
     var physicalUncertainty: CommandAttempt? {
+        let lastObservation = max(lastAcknowledged?.date ?? .distantPast, latestManualState?.date ?? .distantPast)
+        let latest = latestPhysicalUncertainty.flatMap { attempt in
+            (attempt.finishedAt ?? attempt.startedAt) > lastObservation ? attempt : nil
+        }
         // Recover a rejected PRESS from versions that only flagged successful or
         // unknown PRESS outcomes.
-        let cutoff = max(lastAcknowledged?.date ?? .distantPast,
-                         latestPhysicalUncertainty?.finishedAt ?? .distantPast)
+        let cutoff = max(lastObservation, latest?.finishedAt ?? .distantPast)
         return history.first {
             $0.action == .press && $0.outcome == .rejected && ($0.finishedAt ?? $0.startedAt) > cutoff
-        } ?? latestPhysicalUncertainty
+        } ?? latest
     }
 
     func wakeAction(for action: BotAction, at date: Date) -> BotAction? {
@@ -135,7 +154,8 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
         let legacyDate = history.first { $0.action != .info &&
             [.acknowledged, .rejected, .unknown].contains($0.outcome) }?.finishedAt
         let legacyDates = [legacyDate, lastAcknowledged?.date, latestPhysicalUncertainty?.finishedAt]
-        let previous = lastActuationWriteAt ?? legacyDates.compactMap { $0 }.max()
+        let lastWrite = lastActuationWriteAt ?? legacyDates.compactMap { $0 }.max()
+        let previous = [lastWrite, latestManualState?.date].compactMap { $0 }.max()
         let idle = previous.map { date.timeIntervalSince($0) > 45 } ?? true
         return idle ? wakeTap.action : nil
     }

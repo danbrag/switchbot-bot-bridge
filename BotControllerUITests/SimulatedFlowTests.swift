@@ -66,11 +66,40 @@ final class SimulatedFlowTests: XCTestCase {
         if !info.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(info.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["OFF · Acknowledged"].exists)
-        XCTAssertTrue(app.staticTexts["Wake tap · Acknowledged"].exists)
+        let wake = app.staticTexts["Wake tap · Acknowledged"]
+        for _ in 0..<3 where !wake.exists {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(wake.exists)
         app.navigationBars.buttons.firstMatch.tap()
         let dismissWarning = app.buttons["dismissWarning"]
         XCTAssertTrue(dismissWarning.waitForExistence(timeout: 5))
         dismissWarning.tap()
         XCTAssertFalse(dismissWarning.exists)
     }
+
+    @MainActor
+    func testManualStateChangesTheCardWithoutACommandAttempt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--simulate"]
+        app.launch()
+        let details = app.buttons["History & details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        details.tap()
+        let report = app.buttons["Record manual state"]
+        for _ in 0..<4 where !report.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(report.isHittable)
+        report.tap()
+        app.buttons["Record OFF"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        let acknowledgment = app.descendants(matching: .any)["lastAcknowledgedCommand"].firstMatch
+        let reported = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Manually reported", "OFF"),
+            object: acknowledgment
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [reported], timeout: 5), .completed)
+    }
+
 }

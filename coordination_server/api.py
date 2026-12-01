@@ -1,6 +1,7 @@
 """Shared Bot timing and command reservations. The service never controls a Bot."""
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -10,12 +11,13 @@ import sqlite3
 import time
 from contextlib import closing
 from http import HTTPStatus
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 
 LEASE_MS = 90_000
 IDLE_MS = 45_000
-ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify)")
+ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status)")
 MAX_BODY = 1024
 
 
@@ -43,8 +45,9 @@ class Reservations:
     def __init__(self, db_path, clock_ms=None):
         self.db_path = db_path
         self.clock_ms = clock_ms or (lambda: time.time_ns() // 1_000_000)
-        with closing(self.connect()) as db:
+        with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS bots (
                     bot_id TEXT PRIMARY KEY,
@@ -52,6 +55,14 @@ class Reservations:
                     request_id TEXT,
                     lease_until_ms INTEGER,
                     finished_id TEXT
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS manual_states (
+                    bot_id TEXT PRIMARY KEY,
+                    report_id TEXT NOT NULL,
+                    direction TEXT NOT NULL CHECK(direction IN ('on', 'off')),
+                    recorded_ms INTEGER NOT NULL
                 )
             """)
 
@@ -106,6 +117,44 @@ class Reservations:
             """, (last, request_id, bot_id))
 
 
+    @staticmethod
+    def manual_value(db, bot_id):
+        row = db.execute("""
+            SELECT report_id AS id, direction, recorded_ms FROM manual_states WHERE bot_id = ?
+        """, (bot_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def manual_status(self, bot_id):
+        with closing(self.connect()) as db:
+            return {"manual_state": self.manual_value(db, bot_id)}
+
+    def record_manual(self, bot_id, report_id, direction):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock_ms()
+            previous = self.manual_value(db, bot_id)
+            if previous is not None and previous["id"] == report_id:
+                if direction != previous["direction"]:
+                    raise ValueError("Request ID reused for a different report")
+                return {"manual_state": previous}
+            db.execute("INSERT OR IGNORE INTO bots (bot_id) VALUES (?)", (bot_id,))
+            row = db.execute("SELECT * FROM bots WHERE bot_id = ?", (bot_id,)).fetchone()
+            if row["lease_until_ms"] is not None and row["lease_until_ms"] > now:
+                raise APIError(HTTPStatus.CONFLICT, "busy")
+            recorded = max(now, previous["recorded_ms"] + 1) if previous is not None else now
+            last_activity = max(row["last_possible_ms"] or 0, recorded)
+            db.execute("""
+                UPDATE bots SET last_possible_ms = ?, finished_id = COALESCE(request_id, finished_id),
+                    request_id = NULL, lease_until_ms = NULL WHERE bot_id = ?
+            """, (last_activity, bot_id))
+            db.execute("""
+                INSERT INTO manual_states (bot_id, report_id, direction, recorded_ms) VALUES (?, ?, ?, ?)
+                ON CONFLICT(bot_id) DO UPDATE SET report_id = excluded.report_id,
+                    direction = excluded.direction, recorded_ms = excluded.recorded_ms
+            """, (bot_id, report_id, direction, recorded))
+            return {"manual_state": self.manual_value(db, bot_id)}
+
+
 def read_body(environ):
     size = int(environ.get("CONTENT_LENGTH") or 0)
     if not 0 < size <= MAX_BODY:
@@ -134,6 +183,8 @@ def create_app(db_path, key, clock_ms=None):
 
     def application(environ, start_response):
         try:
+            if environ["PATH_INFO"] == "/healthz" and environ["REQUEST_METHOD"] == "GET":
+                return respond(start_response, HTTPStatus.OK, {"status": "ok"})
             match = ROUTE.fullmatch(environ["PATH_INFO"])
             if match is None or environ["REQUEST_METHOD"] != "POST":
                 raise APIError(HTTPStatus.NOT_FOUND, "not_found")
@@ -152,6 +203,16 @@ def create_app(db_path, key, clock_ms=None):
                 if body:
                     raise ValueError("Unexpected field")
                 return respond(start_response, HTTPStatus.NO_CONTENT)
+            if operation == "status":
+                if body:
+                    raise ValueError("Unexpected field")
+                return respond(start_response, HTTPStatus.OK, reservations.manual_status(bot_id))
+            if operation == "manual":
+                if set(body) != {"request_id", "direction"} or body["direction"] not in ("on", "off"):
+                    raise ValueError("Expected ON or OFF")
+                report_id = canonical_id(body["request_id"])
+                return respond(start_response, HTTPStatus.OK,
+                               reservations.record_manual(bot_id, report_id, body["direction"]))
             request_id = canonical_id(body.get("request_id"))
             if operation == "claim":
                 if set(body) != {"request_id"}:
@@ -189,11 +250,22 @@ def from_environment():
 def main():
     parser = argparse.ArgumentParser(description="Issue a scoped credential for one shared Bot.")
     parser.add_argument("command", choices=["issue"])
-    parser.parse_args()
+    parser.add_argument("--server", help="HTTPS server address for a single enrollment code")
+    args = parser.parse_args()
+    if args.server:
+        address = urlsplit(args.server)
+        if address.scheme != "https" or not address.hostname or address.username is not None \
+                or address.query or address.fragment:
+            parser.error("--server must be an HTTPS address without credentials, a query, or a fragment")
     key = key_from_environment()
     bot_id = str(uuid4())
-    print("Shared Bot ID:", bot_id)
-    print("Access token:", token_for(key, bot_id))
+    token = token_for(key, bot_id)
+    if args.server:
+        payload = json.dumps({"server": args.server, "id": bot_id, "token": token}, separators=(",", ":")).encode()
+        print("bot-controller-v1:" + base64.urlsafe_b64encode(payload).decode().rstrip("="))
+    else:
+        print("Shared Bot ID:", bot_id)
+        print("Access token:", token)
 
 
 if __name__ == "__main__":

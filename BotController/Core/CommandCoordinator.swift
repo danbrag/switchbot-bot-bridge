@@ -6,14 +6,17 @@ final class CommandCoordinator {
     private let transport: any BotTransport
     private let wakePause: Duration?
     private let coordination: any SharedBotCoordinating
+    private let sharedState: any SharedBotStateManaging
     private(set) var isBusy = false
 
     init(store: DeviceStore, transport: any BotTransport, wakePause: Duration? = nil,
-         coordination: any SharedBotCoordinating = SharedBotAPI()) {
+         coordination: any SharedBotCoordinating = SharedBotAPI(),
+         sharedState: any SharedBotStateManaging = SharedBotAPI()) {
         self.store = store
         self.transport = transport
         self.wakePause = wakePause
         self.coordination = coordination
+        self.sharedState = sharedState
     }
 
     func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?,
@@ -30,6 +33,27 @@ final class CommandCoordinator {
                           wakeTap: wakeTap)
         } else {
             throw StoreError.emptyName
+        }
+    }
+
+    func recordManualState(_ direction: BotDirection, for id: UUID) async throws {
+        let lease = try claim()
+        defer { release(lease) }
+        guard let device = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
+        let reportID = UUID()
+        let state: ManualBotState
+        if let settings = device.sharedBot {
+            state = try await sharedState.recordManualState(direction, id: reportID, settings: settings)
+        } else {
+            state = ManualBotState(id: reportID, direction: direction, date: Date())
+        }
+        try store.recordManualState(id, state: state, shared: device.sharedBot)
+    }
+
+    func refreshManualState(for id: UUID) async throws {
+        guard let settings = try store.devices().first(where: { $0.id == id })?.sharedBot else { return }
+        if let state = try await sharedState.manualState(settings) {
+            try store.recordManualState(id, state: state, shared: settings)
         }
     }
 

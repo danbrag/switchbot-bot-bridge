@@ -32,6 +32,34 @@ struct SharedBotSettings: Codable, Equatable, Sendable {
     }
 }
 
+struct BotEnrollment: Codable, Equatable, Sendable {
+    private static let prefix = "bot-controller-v1:"
+
+    let server: String
+    let id: UUID
+    let token: String
+
+    func code() throws -> String {
+        Self.prefix + (try JSONEncoder().encode(self)).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decode(_ raw: String) throws -> Self {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard input.hasPrefix(prefix), input.utf8.count <= 4096 else { throw SharedBotError.invalidEnrollment }
+        var encoded = String(input.dropFirst(prefix.count))
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded), let entry = try? JSONDecoder().decode(Self.self, from: data),
+              let server = try? SharedBotSettings.serverURL(entry.server),
+              let token = try? SharedBotSettings.accessToken(entry.token) else { throw SharedBotError.invalidEnrollment }
+        return Self(server: server.absoluteString, id: entry.id, token: token)
+    }
+}
+
 struct SharedBotLease: Sendable {
     let requestID: UUID
     let recentActivity: Bool
@@ -43,10 +71,11 @@ struct SharedBotLease: Sendable {
 }
 
 enum SharedBotError: LocalizedError {
-    case invalidServer, invalidID, invalidToken, keychain, rejected, busy, expired, unavailable
+    case invalidEnrollment, invalidServer, invalidID, invalidToken, keychain, rejected, busy, expired, unavailable
 
     var errorDescription: String? {
         switch self {
+        case .invalidEnrollment: "Enter a complete Bot Controller enrollment code."
         case .invalidServer: "Enter an HTTPS address for the coordination server."
         case .invalidID: "Enter the shared Bot ID issued for this physical Bot."
         case .invalidToken: "Enter the 64-character access token issued for this shared Bot."
@@ -97,7 +126,12 @@ protocol SharedBotCoordinating: Sendable {
     func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) async throws
 }
 
-struct SharedBotAPI: SharedBotCoordinating {
+protocol SharedBotStateManaging: Sendable {
+    func manualState(_ settings: SharedBotSettings) async throws -> ManualBotState?
+    func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState
+}
+
+struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging {
     struct ClaimResponse: Decodable {
         let leaseMilliseconds: Int
         let recentActivity: Bool
@@ -115,6 +149,40 @@ struct SharedBotAPI: SharedBotCoordinating {
         enum CodingKeys: String, CodingKey {
             case requestID = "request_id"
             case possibleWrite = "possible_write"
+        }
+    }
+
+    private struct ManualRequest: Encodable {
+        let requestID: String
+        let direction: BotDirection
+
+        enum CodingKeys: String, CodingKey {
+            case requestID = "request_id"
+            case direction
+        }
+    }
+
+    private struct ManualResponse: Decodable {
+        struct Report: Decodable {
+            let id: UUID
+            let direction: BotDirection
+            let recordedMilliseconds: Int64
+
+            enum CodingKeys: String, CodingKey {
+                case id, direction
+                case recordedMilliseconds = "recorded_ms"
+            }
+
+            var state: ManualBotState {
+                ManualBotState(id: id, direction: direction,
+                               date: Date(timeIntervalSince1970: Double(recordedMilliseconds) / 1000))
+            }
+        }
+
+        let report: Report?
+
+        enum CodingKeys: String, CodingKey {
+            case report = "manual_state"
         }
     }
 
@@ -159,6 +227,21 @@ struct SharedBotAPI: SharedBotCoordinating {
         _ = try await request("finish", settings: settings, token: token, body: body, expectedStatus: 204)
     }
 
+    func manualState(_ settings: SharedBotSettings) async throws -> ManualBotState? {
+        let token = try SharedBotCredentials.read(settings.credentialID)
+        let data = try await request("status", settings: settings, token: token, body: Data("{}".utf8), expectedStatus: 200)
+        return try JSONDecoder().decode(ManualResponse.self, from: data).report?.state
+    }
+
+    func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState {
+        let token = try SharedBotCredentials.read(settings.credentialID)
+        let body = try JSONEncoder().encode(ManualRequest(requestID: id.uuidString.lowercased(), direction: direction))
+        let data = try await request("manual", settings: settings, token: token, body: body, expectedStatus: 200)
+        guard let state = try JSONDecoder().decode(ManualResponse.self, from: data).report?.state,
+              state.id == id, state.direction == direction else { throw SharedBotError.unavailable }
+        return state
+    }
+
     private func request(_ operation: String, settings: SharedBotSettings, token: String,
                          body: Data, expectedStatus: Int) async throws -> Data {
         let url = settings.server.appending(path: "v1/bots")
@@ -181,7 +264,7 @@ struct SharedBotAPI: SharedBotCoordinating {
         switch http.statusCode {
         case expectedStatus: return data
         case 401, 403: throw SharedBotError.rejected
-        case 409 where operation == "claim": throw SharedBotError.busy
+        case 409 where operation == "claim" || operation == "manual": throw SharedBotError.busy
         case 409: throw SharedBotError.expired
         default: throw SharedBotError.unavailable
         }

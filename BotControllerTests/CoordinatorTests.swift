@@ -300,6 +300,64 @@ final class CoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testManualRecordResetsWakeAndPreservesRealAcknowledgment() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.store.configureWake(fixture.id, tap: .off, delay: 4)
+        let past = Date().addingTimeInterval(-60)
+        let (_, attempt) = try fixture.store.begin(fixture.id, action: .on, source: .simulation)
+        try fixture.store.markPossibleWrite(fixture.id, attemptID: attempt.id, date: past)
+        _ = try fixture.store.finish(fixture.id, attemptID: attempt.id, reply: .acknowledged(nil),
+                                     packet: MockBluetooth.onPacket, timing: nil, errorMessage: nil, responseDate: past)
+
+        try await fixture.coordinator.recordManualState(.off, for: fixture.id)
+        let saved = try fixture.record()
+        XCTAssertEqual(saved.lastAcknowledged?.direction, .on)
+        XCTAssertEqual(saved.latestManualState?.direction, .off)
+        XCTAssertTrue(saved.manualStateTakesPrecedence)
+        XCTAssertNil(saved.wakeAction(for: .on, at: Date()))
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+        _ = try await fixture.send(.on)
+        XCTAssertFalse(try fixture.record().manualStateTakesPrecedence)
+        XCTAssertEqual(fixture.mock.writes, [.on])
+    }
+
+    @MainActor
+    func testManualReportSharesStateWithAnotherPhoneAndFailureDoesNotSave() async throws {
+        let server = MockManualState()
+        let first = try Fixture(sharedState: server)
+        let second = try Fixture(sharedState: server)
+        defer { first.cleanUp(); second.cleanUp() }
+        let sharedID = UUID()
+        try first.useSharedBot(sharedID)
+        try second.useSharedBot(sharedID)
+        try await first.coordinator.recordManualState(.off, for: first.id)
+        try await second.coordinator.refreshManualState(for: second.id)
+        let original = try first.record().latestManualState
+        XCTAssertEqual(try second.record().latestManualState, original)
+        XCTAssertEqual(original?.direction, .off)
+        XCTAssertTrue(first.mock.writes.isEmpty)
+        XCTAssertTrue(second.mock.writes.isEmpty)
+
+        await server.setUnavailable()
+        do {
+            try await second.coordinator.recordManualState(.on, for: second.id)
+            XCTFail("Recorded a shared report after the server failed")
+        } catch SharedBotError.unavailable {}
+        XCTAssertEqual(try second.record().latestManualState, original)
+    }
+
+    func testEnrollmentCodeRoundTripAndRejectsInvalidInput() throws {
+        let entry = BotEnrollment(server: "https://timing.example.com", id: UUID(),
+                                  token: String(repeating: "ab", count: 32))
+        let code = try entry.code()
+        XCTAssertEqual(try BotEnrollment.decode("  \(code)\n"), entry)
+        XCTAssertThrowsError(try BotEnrollment.decode("bot-controller-v1:bad"))
+        let insecure = BotEnrollment(server: "http://timing.example.com", id: entry.id, token: entry.token)
+        XCTAssertThrowsError(try BotEnrollment.decode(insecure.code()))
+    }
+
+    @MainActor
     func testSharedTimingMapsTwoPhonesToTheSameBotWithoutMixingOtherBots() async throws {
         let server = MockSharedTiming()
         let firstPhone = try Fixture(coordination: server)
@@ -425,13 +483,15 @@ private struct Fixture {
     let coordinator: CommandCoordinator
     let id: UUID
 
-    init(coordination: any SharedBotCoordinating = SharedBotAPI()) throws {
+    init(coordination: any SharedBotCoordinating = SharedBotAPI(),
+         sharedState: any SharedBotStateManaging = SharedBotAPI()) throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = DeviceStore(directory: directory)
         mock = MockBluetooth()
         mock.delay = .zero
-        coordinator = CommandCoordinator(store: store, transport: mock, wakePause: .zero, coordination: coordination)
+        coordinator = CommandCoordinator(store: store, transport: mock, wakePause: .zero, coordination: coordination,
+                                         sharedState: sharedState)
         try store.add(peripheralID: mock.candidates[0].id, labels: DeviceLabels(name: "Test Bot"), protected: false)
         id = try XCTUnwrap(store.devices().first?.id)
     }
@@ -486,5 +546,22 @@ private actor MockSharedTiming: SharedBotCoordinating {
         finished.append(Completion(sharedID: settings.sharedID, possibleWrite: possibleWrite))
         if let finishFault { throw finishFault }
         if possibleWrite { recent.insert(settings.sharedID) }
+    }
+}
+
+
+private actor MockManualState: SharedBotStateManaging {
+    private var reports: [UUID: ManualBotState] = [:]
+    private var unavailable = false
+
+    func setUnavailable() { unavailable = true }
+
+    func manualState(_ settings: SharedBotSettings) -> ManualBotState? { reports[settings.sharedID] }
+
+    func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) throws -> ManualBotState {
+        if unavailable { throw SharedBotError.unavailable }
+        let report = ManualBotState(id: id, direction: direction, date: Date())
+        reports[settings.sharedID] = report
+        return report
     }
 }

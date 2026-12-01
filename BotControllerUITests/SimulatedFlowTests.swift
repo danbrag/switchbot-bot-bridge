@@ -15,6 +15,23 @@ final class SimulatedFlowTests: XCTestCase {
         let candidate = app.staticTexts["Demo Bot"]
         XCTAssertTrue(candidate.waitForExistence(timeout: 5))
         candidate.tap()
+        let wakeToggle = app.switches["wakeAfterIdle"]
+        XCTAssertTrue(wakeToggle.exists)
+        XCTAssertEqual(wakeToggle.value as? String, "0")
+        // SwiftUI Switch exposes the full labeled row. Touch the native thumb at its trailing edge.
+        wakeToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let usePress = app.buttons["Use PRESS"]
+        if !usePress.waitForExistence(timeout: 3) {
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            print(app.debugDescription)
+            XCTFail("Wake-command choices did not appear")
+            return
+        }
+        if !usePress.isHittable { app.swipeUp(velocity: .slow) }
+        usePress.tap()
+        XCTAssertEqual(wakeToggle.value as? String, "1")
         app.buttons["Save"].tap()
 
         let on = app.buttons["turnBotOn"]
@@ -32,7 +49,6 @@ final class SimulatedFlowTests: XCTestCase {
                                                         object: acknowledgment)
         XCTAssertEqual(XCTWaiter.wait(for: [acknowledgedOff], timeout: 8), .completed)
         app.buttons["History & details"].tap()
-        XCTAssertTrue(app.staticTexts["OFF · Acknowledged"].waitForExistence(timeout: 5))
         app.buttons["Refresh info"].tap()
         let firmware = app.descendants(matching: .any)["firmwareSnapshot"].firstMatch
         let refreshed = XCTNSPredicateExpectation(
@@ -40,6 +56,21 @@ final class SimulatedFlowTests: XCTestCase {
             object: firmware
         )
         XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 8), .completed)
-        XCTAssertTrue(app.staticTexts["Refresh info · Acknowledged"].waitForExistence(timeout: 5))
+        let press = app.buttons["Send PRESS"]
+        if !press.isHittable { app.swipeUp(velocity: .slow) }
+        press.tap()
+        let confirmation = app.alerts["Send PRESS?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Send PRESS"].tap()
+        let info = app.staticTexts["Refresh info · Acknowledged"]
+        if !info.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(info.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["OFF · Acknowledged"].exists)
+        XCTAssertTrue(app.staticTexts["Wake tap · Acknowledged"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        let dismissWarning = app.buttons["dismissWarning"]
+        XCTAssertTrue(dismissWarning.waitForExistence(timeout: 5))
+        dismissWarning.tap()
+        XCTAssertFalse(dismissWarning.exists)
     }
 }

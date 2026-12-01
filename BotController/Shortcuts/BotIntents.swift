@@ -141,12 +141,10 @@ struct GetLastCommandIntent: AppIntent {
             message = "Last acknowledged command for \(current.labels.name): \(acknowledged.direction.title) at \(acknowledged.date.formatted(date: .abbreviated, time: .shortened))."
         }
         if let attempt = current.latestAttempt, attempt.isPending {
-            message += " \(attempt.action.title) is in progress."
+            message += " \(attempt.title) is in progress."
         }
-        if let uncertainty = current.latestPhysicalUncertainty {
-            message += uncertainty.outcome == .unknown
-                ? " \(uncertainty.action.title) outcome unknown."
-                : " PRESS may have changed physical state."
+        if let uncertainty = current.physicalUncertainty {
+            message += " \(uncertainty.physicalNotice)."
         }
         return .result(value: message, dialog: "\(message)")
     }

@@ -39,6 +39,24 @@ struct DeviceDetails: View {
                         Label("Password-protected Bots are unsupported.", systemImage: "lock")
                     }
                 }
+                ThermostatWakeSection(
+                    tap: Binding(
+                        get: { device.wakeTap },
+                        set: { model.configureWake(id, tap: $0, delay: device.wakeDelay) }
+                    ),
+                    delay: Binding(
+                        get: { device.wakeDelay },
+                        set: { model.configureWake(id, tap: device.wakeTap, delay: $0) }
+                    )
+                )
+                .disabled(model.work != nil || model.storageIssue != nil)
+                Section {
+                    Button("Send PRESS", systemImage: "hand.tap") { confirmPress = true }
+                        .frame(minHeight: 44)
+                        .disabled(!model.canSend(device))
+                } footer: {
+                    Text("PRESS sends a separate Bot command. Its motion depends on the Bot’s mode.")
+                }
                 history(device)
                 Section {
                     Button("Edit name and labels", systemImage: "pencil") { showLabels = true }
@@ -46,31 +64,28 @@ struct DeviceDetails: View {
                     Button("Reconnect Bot", systemImage: "antenna.radiowaves.left.and.right") { showRelink = true }
                         .frame(minHeight: 44)
                         .disabled(model.work != nil || model.storageIssue != nil)
-                    Button("Send PRESS", systemImage: "hand.tap") { confirmPress = true }
-                        .frame(minHeight: 44)
-                        .disabled(!model.canSend(device))
                     Button("Remove Bot", systemImage: "trash", role: .destructive) { confirmRemoval = true }
                         .frame(minHeight: 44)
                         .disabled(model.work != nil || model.storageIssue != nil)
                 } footer: {
-                    Text("PRESS sends a separate action and may move the Bot. The saved ON/OFF acknowledgment records the Bot’s reply, separate from physical state and motor completion.")
+                    Text("The saved ON/OFF acknowledgment records the Bot’s reply. Physical state and motor completion are unknown.")
                 }
             }
             .navigationTitle(device.labels.name)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showLabels) {
-                LabelsEditor(title: "Edit Bot", initial: device.labels) { labels in
+                LabelsEditor(title: "Edit Bot", initial: device.labels) { labels, _ in
                     if model.rename(id, labels: labels) { showLabels = false }
                 }
             }
             .sheet(isPresented: $showRelink) {
                 DiscoveryView(model: model, replacing: id)
             }
-            .confirmationDialog("Send PRESS to \(device.labels.name)?", isPresented: $confirmPress, titleVisibility: .visible) {
+            .alert("Send PRESS?", isPresented: $confirmPress) {
                 Button("Send PRESS") { model.send(.press, device: id) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Send it only when the arm can move safely. PRESS behavior depends on the Bot’s mode.")
+                Text("PRESS may move \(device.labels.name). Its motion depends on the Bot’s mode.")
             }
             .confirmationDialog("Remove \(device.labels.name)?", isPresented: $confirmRemoval, titleVisibility: .visible) {
                 Button("Remove Bot", role: .destructive) {
@@ -92,6 +107,7 @@ struct DeviceDetails: View {
             }
             ForEach(device.history) { attempt in
                 DisclosureGroup {
+                    if attempt.purpose == .wake { LabeledContent("Bluetooth command", value: attempt.action.title) }
                     if let message = attempt.message { Text(message) }
                     if let packet = attempt.rawReply {
                         LabeledContent("Raw notification", value: packet.isEmpty ? "Empty packet" : packet.hexBytes)
@@ -112,7 +128,7 @@ struct DeviceDetails: View {
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(attempt.action.title) · \(attempt.outcome.title)")
+                        Text("\(attempt.title) · \(attempt.outcome.title)")
                             .font(.body.weight(.medium))
                         Text("\(attempt.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(attempt.source.title)")
                             .font(.footnote)

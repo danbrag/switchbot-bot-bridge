@@ -26,6 +26,16 @@ enum AttemptOutcome: String, Codable, Sendable {
     }
 }
 
+enum WakeTap: String, Codable, Sendable {
+    case press, off
+
+    var action: BotAction { self == .press ? .press : .off }
+}
+
+enum AttemptPurpose: String, Codable, Sendable {
+    case wake
+}
+
 struct CommandTiming: Codable, Equatable, Sendable {
     var connectionMS: Double?
     var acknowledgmentMS: Double?
@@ -42,6 +52,17 @@ struct CommandAttempt: Identifiable, Codable, Equatable, Sendable {
     var rawReply: Data?
     var timing: CommandTiming?
     var message: String?
+    var purpose: AttemptPurpose?
+
+    var title: String { purpose == .wake ? "Wake tap" : action.title }
+
+    var physicalNotice: String {
+        switch outcome {
+        case .unknown: "\(title) outcome unknown"
+        case .rejected: "\(title) rejected. Physical state may have changed"
+        default: "\(title) may have changed physical state"
+        }
+    }
 
     var status: UInt8? { rawReply?.first }
     var isPending: Bool { outcome == .preparing || outcome == .possiblySent }
@@ -73,6 +94,9 @@ struct DeviceLabels: Codable, Equatable, Sendable {
 }
 
 struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
+    static let defaultWakeDelay = 4
+    static let wakeDelayRange = 1...10
+
     let id: UUID
     var peripheralID: UUID
     var labels: DeviceLabels
@@ -81,8 +105,38 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
     var latestAttempt: CommandAttempt?
     var history: [CommandAttempt] = []
     var lastInfo: InfoSnapshot?
+    var wakeTap: WakeTap?
+    var configuredWakeDelay: Int?
+    var lastActuationWriteAt: Date?
+    var dismissedWarningIDs: Set<UUID>?
     // Retained independently of the bounded history. Info and failed writes cannot hide it.
     var latestPhysicalUncertainty: CommandAttempt?
+
+    var wakeDelay: Int {
+        min(max(configuredWakeDelay ?? Self.defaultWakeDelay, Self.wakeDelayRange.lowerBound),
+            Self.wakeDelayRange.upperBound)
+    }
+
+    var physicalUncertainty: CommandAttempt? {
+        // Recover a rejected PRESS from versions that only flagged successful or
+        // unknown PRESS outcomes.
+        let cutoff = max(lastAcknowledged?.date ?? .distantPast,
+                         latestPhysicalUncertainty?.finishedAt ?? .distantPast)
+        return history.first {
+            $0.action == .press && $0.outcome == .rejected && ($0.finishedAt ?? $0.startedAt) > cutoff
+        } ?? latestPhysicalUncertainty
+    }
+
+    func wakeAction(for action: BotAction, at date: Date) -> BotAction? {
+        guard let wakeTap, action.direction != nil else { return nil }
+        // Older records predate the explicit write timestamp.
+        let legacyDate = history.first { $0.action != .info &&
+            [.acknowledged, .rejected, .unknown].contains($0.outcome) }?.finishedAt
+        let legacyDates = [legacyDate, lastAcknowledged?.date, latestPhysicalUncertainty?.finishedAt]
+        let previous = lastActuationWriteAt ?? legacyDates.compactMap { $0 }.max()
+        let idle = previous.map { date.timeIntervalSince($0) > 45 } ?? true
+        return idle ? wakeTap.action : nil
+    }
 
     mutating func complete(_ attempt: CommandAttempt, info: BotInfo?) {
         latestAttempt = attempt
@@ -90,14 +144,16 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
         if history.count > 40 { history.removeLast(history.count - 40) }
 
         if attempt.outcome == .acknowledged, let date = attempt.finishedAt {
-            if let direction = attempt.action.direction {
+            if attempt.purpose != .wake, let direction = attempt.action.direction {
                 lastAcknowledged = AcknowledgedDirection(direction: direction, date: date, source: attempt.source)
                 latestPhysicalUncertainty = nil
             }
             if let info { lastInfo = InfoSnapshot(info: info, date: date) }
         }
-        if attempt.action != .info &&
-            (attempt.outcome == .unknown || (attempt.action == .press && attempt.outcome == .acknowledged)) {
+        let separateAction = attempt.action == .press || attempt.purpose == .wake
+        // A tested Bot has moved in response to PRESS even with status 0x05.
+        let possiblyMoved = separateAction && [.acknowledged, .rejected].contains(attempt.outcome)
+        if attempt.action != .info && (attempt.outcome == .unknown || possiblyMoved) {
             latestPhysicalUncertainty = attempt
         }
     }

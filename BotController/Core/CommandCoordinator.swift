@@ -4,14 +4,17 @@ import Foundation
 final class CommandCoordinator {
     private let store: DeviceStore
     private let transport: any BotTransport
+    private let wakePause: Duration?
     private(set) var isBusy = false
 
-    init(store: DeviceStore, transport: any BotTransport) {
+    init(store: DeviceStore, transport: any BotTransport, wakePause: Duration? = nil) {
         self.store = store
         self.transport = transport
+        self.wakePause = wakePause
     }
 
-    func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?) async throws {
+    func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?,
+              wakeTap: WakeTap? = nil) async throws {
         let lease = try claim()
         defer { release(lease) }
         let report = await transport.run(peripheralID: bot.id, action: nil, beforeWrite: {})
@@ -20,7 +23,8 @@ final class CommandCoordinator {
         if let id {
             try store.relink(id, peripheralID: bot.id, protected: bot.advertisement.requiresAuthentication)
         } else if let labels {
-            try store.add(peripheralID: bot.id, labels: labels, protected: bot.advertisement.requiresAuthentication)
+            try store.add(peripheralID: bot.id, labels: labels, protected: bot.advertisement.requiresAuthentication,
+                          wakeTap: wakeTap)
         } else {
             throw StoreError.emptyName
         }
@@ -30,7 +34,33 @@ final class CommandCoordinator {
               checkAccess: @escaping @MainActor () throws -> Void = {}) async throws -> CommandAttempt {
         let lease = try claim()
         defer { release(lease) }
-        let (device, attempt) = try store.begin(id, action: action, source: source)
+        guard let saved = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
+        if let wakeAction = saved.wakeAction(for: action, at: Date()) {
+            let wake = try await sendOne(wakeAction, to: id, source: source, purpose: .wake, checkAccess: checkAccess)
+            guard wake.outcome == .acknowledged else {
+                return try recordNotSent(action, to: id, source: source,
+                                         message: "Wake tap: \(wake.outcome.title). \(wake.message ?? "")")
+            }
+            do {
+                try await Task.sleep(for: wakePause ?? .seconds(saved.wakeDelay))
+            } catch {
+                return try recordNotSent(action, to: id, source: source,
+                                         message: "Cancelled after the wake tap.")
+            }
+        }
+        return try await sendOne(action, to: id, source: source, checkAccess: checkAccess)
+    }
+
+    private func recordNotSent(_ action: BotAction, to id: UUID, source: CommandSource,
+                               message: String) throws -> CommandAttempt {
+        let (_, attempt) = try store.begin(id, action: action, source: source)
+        return try finish(attempt, for: id, reply: nil, report: TransportReport(), errorMessage: message)
+    }
+
+    private func sendOne(_ action: BotAction, to id: UUID, source: CommandSource,
+                         purpose: AttemptPurpose? = nil,
+                         checkAccess: @escaping @MainActor () throws -> Void) async throws -> CommandAttempt {
+        let (device, attempt) = try store.begin(id, action: action, source: source, purpose: purpose)
         NotificationCenter.default.post(name: DeviceStore.didChange, object: nil)
         var report: TransportReport
         do {
@@ -59,9 +89,14 @@ final class CommandCoordinator {
             }
         }
 
+        return try finish(attempt, for: id, reply: reply, report: report, errorMessage: failure?.localizedDescription)
+    }
+
+    private func finish(_ attempt: CommandAttempt, for id: UUID, reply: BotReply?,
+                        report: TransportReport, errorMessage: String?) throws -> CommandAttempt {
         do {
             return try store.finish(id, attemptID: attempt.id, reply: reply, packet: report.packet,
-                                    timing: report.timing, errorMessage: failure?.localizedDescription,
+                                    timing: report.timing, errorMessage: errorMessage,
                                     responseDate: reply == nil ? nil : report.responseDate)
         } catch {
             throw StoreError.saveResult

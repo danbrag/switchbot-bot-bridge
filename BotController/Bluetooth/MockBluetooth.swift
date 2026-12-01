@@ -9,7 +9,7 @@ final class MockBluetooth: BotTransport, BotDiscovery {
     nonisolated static let pressPacket = Data([0x01, 0xFF, 0x00])
 
     enum Scenario {
-        case normal, beforeWriteTimeout, afterWriteTimeout, disconnectAfterWrite, malformed, rejected
+        case normal, beforeWriteTimeout, afterWriteTimeout, disconnectAfterWrite, malformed, rejected, unsupported
     }
 
     var onState: ((RadioState) -> Void)?
@@ -50,6 +50,7 @@ final class MockBluetooth: BotTransport, BotDiscovery {
             case .disconnectAfterWrite: throw TransportFault.disconnected
             case .malformed: return TransportReport(packet: Data([0x01, 0x64, 0x42, 0x64]), timing: timing)
             case .rejected: return TransportReport(packet: Data([0x09]), timing: timing)
+            case .unsupported: return TransportReport(packet: Data([0x05, 0x48, 0xC0]), timing: timing)
             case .normal, .beforeWriteTimeout: break
             }
             let packet = switch action {

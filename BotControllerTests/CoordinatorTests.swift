@@ -173,6 +173,127 @@ final class CoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testRejectedPressIsUncertainAndCannotReplaceSavedOff() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        _ = try await fixture.send(.off)
+        fixture.mock.scenario = .unsupported
+        let press = try await fixture.send(.press)
+        XCTAssertEqual(press.outcome, .rejected)
+        XCTAssertEqual(press.status, 0x05)
+        var saved = try fixture.record()
+        XCTAssertEqual(saved.lastAcknowledged?.direction, .off)
+        XCTAssertEqual(saved.physicalUncertainty, press)
+        saved.latestPhysicalUncertainty = nil
+        XCTAssertEqual(saved.physicalUncertainty, press)
+    }
+
+    @MainActor
+    func testDismissWarningPreservesHistoryAndDoesNotHideNewWarning() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        _ = try await fixture.send(.on)
+        fixture.mock.scenario = .unsupported
+        let press = try await fixture.send(.press)
+        try fixture.store.dismissWarning(fixture.id, attemptID: press.id)
+
+        let reopened = try fixture.record()
+        XCTAssertEqual(reopened.lastAcknowledged?.direction, .on)
+        XCTAssertEqual(reopened.history.first, press)
+        XCTAssertEqual(reopened.physicalUncertainty, press)
+        XCTAssertEqual(reopened.dismissedWarningIDs, [press.id])
+
+        fixture.mock.scenario = .afterWriteTimeout
+        let next = try await fixture.send(.off)
+        let updated = try fixture.record()
+        XCTAssertEqual(updated.latestPhysicalUncertainty, next)
+        XCTAssertFalse(updated.dismissedWarningIDs?.contains(next.id) == true)
+    }
+
+    @MainActor
+    func testWakeSettingAndFortyFiveSecondBoundary() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let now = Date()
+        let (device, attempt) = try fixture.store.begin(fixture.id, action: .on, source: .simulation)
+        XCTAssertNil(device.wakeAction(for: .off, at: now))
+        try fixture.store.markPossibleWrite(fixture.id, attemptID: attempt.id, date: now)
+        _ = try fixture.store.finish(fixture.id, attemptID: attempt.id, reply: .acknowledged(nil),
+                                     packet: MockBluetooth.onPacket, timing: nil, errorMessage: nil, responseDate: now)
+        try fixture.store.configureWake(fixture.id, tap: .press, delay: 4)
+        let saved = try fixture.record()
+        XCTAssertEqual(device.wakeDelay, 4)
+        XCTAssertEqual(saved.wakeDelay, 4)
+        XCTAssertNil(saved.wakeAction(for: .off, at: now.addingTimeInterval(45)))
+        XCTAssertEqual(saved.wakeAction(for: .off, at: now.addingTimeInterval(46)), .press)
+        XCTAssertNil(saved.wakeAction(for: .info, at: now.addingTimeInterval(46)))
+        XCTAssertNil(saved.wakeAction(for: .press, at: now.addingTimeInterval(46)))
+        try fixture.store.configureWake(fixture.id, tap: .off, delay: 7)
+        let changed = try fixture.record()
+        XCTAssertEqual(changed.wakeDelay, 7)
+        XCTAssertEqual(changed.wakeAction(for: .on, at: now.addingTimeInterval(46)), .off)
+    }
+
+    @MainActor
+    func testWakeAndRequestedActionHaveSeparateHistoryAndOnlyOneWake() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.store.configureWake(fixture.id, tap: .press, delay: 4)
+        let on = try await fixture.send(.on)
+        XCTAssertEqual(on.outcome, .acknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.press, .on])
+        let saved = try fixture.record()
+        XCTAssertEqual(saved.lastAcknowledged?.direction, .on)
+        XCTAssertEqual(saved.history.compactMap(\.purpose), [.wake])
+        XCTAssertEqual(saved.history.last?.action, .press)
+        XCTAssertNil(saved.latestPhysicalUncertainty)
+        let off = try await fixture.send(.off)
+        XCTAssertEqual(off.outcome, .acknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.press, .on, .off])
+    }
+
+    @MainActor
+    func testFailedWakePreventsRequestedWriteAndKeepsUncertainty() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.store.configureWake(fixture.id, tap: .off, delay: 4)
+        fixture.mock.scenario = .afterWriteTimeout
+        let result = try await fixture.send(.on)
+        XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertEqual(fixture.mock.writes, [.off])
+        let saved = try fixture.record()
+        XCTAssertNil(saved.lastAcknowledged)
+        XCTAssertEqual(saved.latestPhysicalUncertainty?.purpose, .wake)
+        XCTAssertEqual(saved.latestPhysicalUncertainty?.outcome, .unknown)
+        XCTAssertEqual(saved.history.map(\.outcome), [.notSent, .unknown])
+    }
+
+    @MainActor
+    func testAcknowledgedWakeDoesNotReplacePreviousDirectionWhenCommandCannotRun() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let old = Date().addingTimeInterval(-60)
+        let (_, previous) = try fixture.store.begin(fixture.id, action: .on, source: .simulation)
+        try fixture.store.markPossibleWrite(fixture.id, attemptID: previous.id, date: old)
+        _ = try fixture.store.finish(fixture.id, attemptID: previous.id, reply: .acknowledged(nil),
+                                     packet: MockBluetooth.onPacket, timing: nil, errorMessage: nil, responseDate: old)
+        try fixture.store.configureWake(fixture.id, tap: .off, delay: 4)
+        var checks = 0
+        let command = try await fixture.coordinator.send(.off, to: fixture.id, source: .shortcut) {
+            checks += 1
+            if checks == 3 { throw TransportFault.openApp }
+        }
+        XCTAssertEqual(command.outcome, .notSent)
+        let saved = try fixture.record()
+        XCTAssertEqual(saved.wakeTap, .off)
+        XCTAssertEqual(saved.lastAcknowledged?.direction, .on)
+        XCTAssertEqual(saved.lastAcknowledged?.date, old)
+        XCTAssertEqual(saved.latestPhysicalUncertainty?.purpose, .wake)
+        XCTAssertEqual(saved.latestPhysicalUncertainty?.outcome, .acknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.off])
+    }
+
+    @MainActor
     func testHistoryBoundAndPerDeviceIndependence() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -206,7 +327,7 @@ private struct Fixture {
         store = DeviceStore(directory: directory)
         mock = MockBluetooth()
         mock.delay = .zero
-        coordinator = CommandCoordinator(store: store, transport: mock)
+        coordinator = CommandCoordinator(store: store, transport: mock, wakePause: .zero)
         try store.add(peripheralID: mock.candidates[0].id, labels: DeviceLabels(name: "Test Bot"), protected: false)
         id = try XCTUnwrap(store.devices().first?.id)
     }

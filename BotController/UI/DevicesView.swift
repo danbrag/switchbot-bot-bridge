@@ -48,7 +48,8 @@ struct DevicesView: View {
                     ForEach(model.devices) { device in
                         DeviceCard(device: device, work: model.work?.device == device.id ? model.work : nil,
                                    enabled: model.canSend(device), palette: palette,
-                                   send: { model.send($0, device: device.id) }, cancel: model.cancelOperation)
+                                   send: { model.send($0, device: device.id) }, cancel: model.cancelOperation,
+                                   dismissWarning: { model.dismissWarning(device.id, attemptID: $0) })
                     }
                     if !model.devices.isEmpty {
                         Text("Physical state is unknown. Manual and external changes may go unseen.")
@@ -122,6 +123,7 @@ private struct DeviceCard: View {
     let palette: BotPalette
     let send: (BotAction) -> Void
     let cancel: () -> Void
+    let dismissWarning: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -146,13 +148,15 @@ private struct DeviceCard: View {
                 Spacer(minLength: 0)
             }
             acknowledgment
-            if let uncertainty = device.latestPhysicalUncertainty {
-                StatusPanel(title: uncertainty.outcome == .unknown ? "\(uncertainty.action.title) outcome unknown"
-                            : "PRESS may have changed physical state",
-                            message: uncertainty.outcome == .unknown ? "Check the physical device before sending another command." : nil,
-                            icon: "exclamationmark.triangle", tint: palette.warning)
+            if let uncertainty = device.physicalUncertainty,
+               device.dismissedWarningIDs?.contains(uncertainty.id) != true {
+                StatusPanel(title: uncertainty.physicalNotice,
+                            message: uncertainty.message,
+                            icon: "exclamationmark.triangle", tint: palette.warning,
+                            dismiss: { dismissWarning(uncertainty.id) })
             }
-            if let attempt = device.latestAttempt, attempt.id != device.latestPhysicalUncertainty?.id {
+            if let attempt = device.latestAttempt, attempt.id != device.physicalUncertainty?.id,
+               device.dismissedWarningIDs?.contains(attempt.id) != true {
                 attemptStatus(attempt)
             }
             if device.requiresAuthentication {
@@ -217,10 +221,11 @@ private struct DeviceCard: View {
     private func attemptStatus(_ attempt: CommandAttempt) -> some View {
         Group {
             if attempt.isPending && work == nil {
-                StatusPanel(title: "\(attempt.action.title) in progress", message: nil, icon: "clock")
+                StatusPanel(title: "\(attempt.title) in progress", message: nil, icon: "clock")
             } else if [.notSent, .rejected, .unknown].contains(attempt.outcome) {
-                StatusPanel(title: "\(attempt.action.title) · \(attempt.outcome.title)",
-                            message: attempt.message, icon: "exclamationmark.circle", tint: palette.warning)
+                StatusPanel(title: "\(attempt.title) · \(attempt.outcome.title)",
+                            message: attempt.message, icon: "exclamationmark.circle", tint: palette.warning,
+                            dismiss: { dismissWarning(attempt.id) })
             }
         }
     }
@@ -304,26 +309,45 @@ struct StatusPanel: View {
     let message: String?
     let icon: String
     var tint: Color?
+    var dismiss: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let palette = BotPalette(dark: colorScheme == .dark)
         let titleColor = tint ?? palette.secondary
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(titleColor)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(titleColor)
-                if let message {
-                    Text(message).font(.subheadline).foregroundStyle(palette.secondary)
+        HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(titleColor)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(titleColor)
+                    if let message {
+                        Text(message).font(.subheadline).foregroundStyle(palette.secondary)
+                    }
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(titleColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss warning")
+                .accessibilityHint(title)
+                .accessibilityIdentifier("dismissWarning")
+                .padding(.vertical, -8)
+                .padding(.trailing, -8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(titleColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
     }
 }
 

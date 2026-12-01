@@ -57,7 +57,7 @@ For setup, tap **Add Bot**, **Scan for Bots**, and allow Bluetooth. Select the c
 - ON, OFF, and the separately confirmed PRESS action send the wire commands listed below. PRESS can move the arm and may behave differently in different modes. Info uses a read-only vendor command. Settings, firmware, and custom tap timing are managed separately in the official app.
 - A Bot notification with status `0x01` and the expected packet shape acknowledges a command. History records acknowledgment of the request. Physical position, motor completion, thermostat state, and actions performed outside this app are unknown.
 - A timeout, disconnect, malformed notification without a later valid response, or cancellation after a possible write is **Outcome unknown**. A connection-stage failure is **Not sent**. A valid rejection is recorded separately. The app never automatically repeats an actuation.
-- Later info and failures leave the previous ON/OFF acknowledgment intact. A newer uncertain actuation or acknowledged PRESS stays visible through info refreshes. A new verified ON or OFF becomes the latest acknowledgment. Snapshot age of 24 hours or more is labeled **Stale**.
+- Later info and failures leave the previous ON/OFF acknowledgment intact. A newer uncertain actuation or acknowledged PRESS stays visible through info refreshes. A new verified ON or OFF becomes the latest acknowledgment. Snapshot age of 24 hours or more is labeled **Stale**. Dismiss a command warning using its X. The associated attempt, saved direction, and Shortcut result remain available.
 - Password-protected Bots are unsupported. Authentication indicators or verified rejection codes produce a clear message. The app sends no passwords and makes no security changes.
 
 | Action | Request | Example response |
@@ -68,6 +68,14 @@ For setup, tap **Add Bot**, **Scan for Bots**, and allow Bluetooth. Select the c
 | PRESS | `57 01 00` | Vendor documents `01 FF 00` in normal press mode |
 
 Info displays battery byte 1, firmware byte 2 divided by 10, strength byte 3, and raw mode byte 9. Action reply bytes after status remain raw. The supported interface is service `cba20d00-224d-11e6-9fb8-0002a5d5c51b`, write `cba20002-224d-11e6-9fb8-0002a5d5c51b`, and notify `cba20003-224d-11e6-9fb8-0002a5d5c51b`.
+
+### Thermostat wake setting
+
+**Wake thermostat after idle** is offered when adding a Bot and under **History & details**. It starts off. Enable it only after observing which command makes that Bot tap once. You can choose the separate PRESS command or the stored OFF action for a Bot whose OFF has been verified as a single tap.
+
+With the setting enabled, a request for ON or OFF sends the selected wake tap when more than 45 seconds have passed since a possible action write, including the first request. It then waits four seconds by default after the acknowledged wake operation before sending the requested action. Adjust **Wait after wake** from 1 to 10 seconds in **History & details**. Both writes have their own acknowledgments and history records. A failed or uncertain wake stops the sequence. Only the acknowledged requested ON or OFF updates the last direction. Info and standalone PRESS never add a wake tap. The same rules apply to actuation through Shortcuts.
+
+The timer estimates idle time from the app’s own writes. A manual touch or another app can wake the thermostat without updating that timer. An extra tap can act on a thermostat whose screen is already awake. On the tested firmware 6.6 Bot, PRESS produced the same two taps as ON and returned rejection `0x05`. Its independently verified single-tap OFF is available as an explicit per-Bot option. Automated wake remains off until a method is selected. [SwitchBot Bot BLE reference](https://github.com/OpenWonderLabs/SwitchBotAPI-BLE/blob/latest/devicetypes/bot.md) · [SwitchBot Customized Mode](https://support.switch-bot.com/hc/en-us/articles/8702912560407-What-can-the-Bot-do-under-the-Customized-Mode)
 
 ### Discovery and compatibility
 
@@ -91,8 +99,8 @@ The transport boundary can support a future authenticated LAN bridge. A bridge w
 
 ## Verification
 
-Initial verification used Xcode 27.2. The unsigned Release build compiled for generic iOS. All 15 protocol and coordinator tests passed on iOS 27.0 and 26.5 simulators. The simulated UI test passed on iOS 27.0 for discovery, saving, ON, OFF, history and info refresh. The App Intents metadata contains all three actions. An iOS 18 runtime was unavailable for execution.
+Initial verification used Xcode 27.2. The unsigned Release build compiled for generic iOS. All 21 protocol and coordinator tests passed on iOS 27.0 and 26.5 simulators. The simulated UI test passed on iOS 27.0 for discovery, saving, selecting a wake command, ON, OFF, history, info refresh, the centered PRESS confirmation, and dismissing a warning. The App Intents metadata contains all three actions. An iOS 18 runtime was unavailable for execution.
 
-A signed app-private Debug build ran on an iPhone 16 Pro with iOS 27.2.1. The physical Bot was discovered and read as firmware 6.6 with 100% battery. Dan observed the stored ON motion, a single OFF tap, and the saved OFF acknowledgment after relaunch. The physical checklist contains the separate latency measurements. The App Group build requires a matching provisioning profile.
+A signed app-private Debug build ran on an iPhone 16 Pro with iOS 27.2.1. The physical Bot was discovered and read as firmware 6.6 with 100% battery. Dan observed the stored ON motion, a single OFF tap, and the saved OFF acknowledgment after relaunch. Shortcuts returned the saved OFF and timestamp. A physical wake test using the single-tap OFF action and a four-second pause produced the expected wake tap and ON motion, and recorded acknowledgments for both. The physical checklist contains the separate latency measurements and remaining tests. The App Group build requires a matching provisioning profile.
 
 See the [physical-device checklist](docs/physical-device-checklist.md) for release gates, lifecycle tests, and separate latency measurements. [SwitchBot Customized Mode](https://support.switch-bot.com/hc/en-us/articles/8702912560407-What-can-the-Bot-do-under-the-Customized-Mode) · [Apple Human Interface Guidelines, Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)

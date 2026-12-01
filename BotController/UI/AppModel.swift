@@ -83,14 +83,15 @@ final class AppModel {
         discovery.stopScan()
     }
 
-    func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?, onSuccess: @escaping () -> Void) {
+    func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?, wakeTap: WakeTap? = nil,
+              onSuccess: @escaping () -> Void) {
         guard let coordinator, work == nil else { return }
         stopScan()
         work = Work(device: id, label: "Verifying Bot…")
         operation = Task {
             defer { finishWork() }
             do {
-                try await coordinator.save(bot, labels: labels, replacing: id)
+                try await coordinator.save(bot, labels: labels, replacing: id, wakeTap: wakeTap)
                 onSuccess()
             } catch {
                 errorMessage = error.localizedDescription
@@ -101,7 +102,13 @@ final class AppModel {
     func send(_ action: BotAction, device: UUID) {
         guard let coordinator, work == nil else { return }
         stopScan()
-        work = Work(device: device, label: action == .info ? "Reading Bot info…" : "Sending \(action.title)…")
+        let wake = devices.first { $0.id == device }?.wakeAction(for: action, at: Date()) != nil
+        let label = switch action {
+        case .info: "Reading Bot info…"
+        case _ where wake: "Waking thermostat, then sending \(action.title)…"
+        default: "Sending \(action.title)…"
+        }
+        work = Work(device: device, label: label)
         operation = Task {
             defer { finishWork() }
             do {
@@ -125,6 +132,14 @@ final class AppModel {
 
     func rename(_ id: UUID, labels: DeviceLabels) -> Bool {
         change { try $0.rename(id, labels: labels) }
+    }
+
+    func configureWake(_ id: UUID, tap: WakeTap?, delay: Int) {
+        _ = change { try $0.configureWake(id, tap: tap, delay: delay) }
+    }
+
+    func dismissWarning(_ id: UUID, attemptID: UUID) {
+        _ = change { try $0.dismissWarning(id, attemptID: attemptID) }
     }
 
     func remove(_ id: UUID) -> Bool {

@@ -100,15 +100,17 @@ struct DeviceStore: Sendable {
 
     func devices() throws -> [DeviceRecord] { try transaction { $0 } }
 
-    func add(peripheralID: UUID, labels: DeviceLabels, protected: Bool) throws {
-        try save(peripheralID: peripheralID, labels: labels, protected: protected, replacing: nil)
+    func add(peripheralID: UUID, labels: DeviceLabels, protected: Bool, wakeTap: WakeTap? = nil) throws {
+        try save(peripheralID: peripheralID, labels: labels, protected: protected, replacing: nil,
+                 wakeTap: wakeTap)
     }
 
     func relink(_ id: UUID, peripheralID: UUID, protected: Bool) throws {
-        try save(peripheralID: peripheralID, labels: nil, protected: protected, replacing: id)
+        try save(peripheralID: peripheralID, labels: nil, protected: protected, replacing: id, wakeTap: nil)
     }
 
-    private func save(peripheralID: UUID, labels: DeviceLabels?, protected: Bool, replacing id: UUID?) throws {
+    private func save(peripheralID: UUID, labels: DeviceLabels?, protected: Bool, replacing id: UUID?,
+                      wakeTap: WakeTap?) throws {
         try transaction { devices in
             guard !devices.contains(where: { $0.peripheralID == peripheralID && $0.id != id }) else {
                 throw StoreError.duplicateDevice
@@ -121,7 +123,7 @@ struct DeviceStore: Sendable {
             } else {
                 guard let labels = labels?.trimmed, !labels.name.isEmpty else { throw StoreError.emptyName }
                 devices.append(DeviceRecord(id: UUID(), peripheralID: peripheralID, labels: labels,
-                                            requiresAuthentication: protected))
+                                            requiresAuthentication: protected, wakeTap: wakeTap))
             }
         }
     }
@@ -135,6 +137,29 @@ struct DeviceStore: Sendable {
         }
     }
 
+    func configureWake(_ id: UUID, tap: WakeTap?, delay: Int) throws {
+        let lease = try acquireOperation()
+        defer { withExtendedLifetime(lease) {} }
+        try recoverInterrupted()
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            devices[index].wakeTap = tap
+            devices[index].configuredWakeDelay = delay
+        }
+    }
+
+    func dismissWarning(_ id: UUID, attemptID: UUID) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            let device = devices[index]
+            let current = Set([device.latestAttempt?.id, device.physicalUncertainty?.id].compactMap { $0 })
+            guard current.contains(attemptID) else { return }
+            var dismissed = (device.dismissedWarningIDs ?? []).intersection(current)
+            dismissed.insert(attemptID)
+            devices[index].dismissedWarningIDs = dismissed
+        }
+    }
+
     func remove(_ id: UUID) throws {
         let lease = try acquireOperation()
         defer { withExtendedLifetime(lease) {} }
@@ -145,24 +170,26 @@ struct DeviceStore: Sendable {
         }
     }
 
-    func begin(_ id: UUID, action: BotAction, source: CommandSource) throws -> (DeviceRecord, CommandAttempt) {
+    func begin(_ id: UUID, action: BotAction, source: CommandSource,
+               purpose: AttemptPurpose? = nil) throws -> (DeviceRecord, CommandAttempt) {
         try transaction { devices in
             let index = try index(of: id, in: devices)
             guard devices[index].latestAttempt?.isPending != true else { throw StoreError.busy }
             let attempt = CommandAttempt(id: UUID(), action: action, source: source, startedAt: Date(),
-                                         outcome: .preparing)
+                                         outcome: .preparing, purpose: purpose)
             devices[index].latestAttempt = attempt
             return (devices[index], attempt)
         }
     }
 
-    func markPossibleWrite(_ id: UUID, attemptID: UUID) throws {
+    func markPossibleWrite(_ id: UUID, attemptID: UUID, date: Date = Date()) throws {
         try transaction { devices in
             let index = try index(of: id, in: devices)
             guard var attempt = devices[index].latestAttempt,
                   attempt.id == attemptID, attempt.outcome == .preparing else { throw StoreError.invalidAttempt }
             attempt.outcome = .possiblySent
             devices[index].latestAttempt = attempt
+            if attempt.action != .info { devices[index].lastActuationWriteAt = date }
         }
     }
 

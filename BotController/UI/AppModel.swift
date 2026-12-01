@@ -138,6 +138,36 @@ final class AppModel {
         _ = change { try $0.configureWake(id, tap: tap, delay: delay) }
     }
 
+    func enableSharedTiming(_ id: UUID, server: String, sharedID: String, token: String) async throws {
+        guard !simulated, let store else { throw StoreError.unavailable }
+        let address = try SharedBotSettings.serverURL(server)
+        guard let idOnServer = UUID(uuidString: sharedID.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw SharedBotError.invalidID
+        }
+        let settings = SharedBotSettings(server: address, sharedID: idOnServer, credentialID: UUID())
+        let accessToken = try SharedBotSettings.accessToken(token)
+        try await SharedBotAPI().verify(settings, token: accessToken)
+        try Task.checkCancellation()
+        try SharedBotCredentials.save(accessToken, for: settings.credentialID)
+        do {
+            if let previous = try store.configureSharedBot(id, settings: settings) {
+                SharedBotCredentials.delete(previous.credentialID)
+            }
+        } catch {
+            SharedBotCredentials.delete(settings.credentialID)
+            throw error
+        }
+        refresh()
+    }
+
+    func disableSharedTiming(_ id: UUID) throws {
+        guard let store else { throw StoreError.unavailable }
+        if let previous = try store.configureSharedBot(id, settings: nil) {
+            SharedBotCredentials.delete(previous.credentialID)
+        }
+        refresh()
+    }
+
     func dismissWarning(_ id: UUID, attemptID: UUID) {
         _ = change { try $0.dismissWarning(id, attemptID: attemptID) }
     }

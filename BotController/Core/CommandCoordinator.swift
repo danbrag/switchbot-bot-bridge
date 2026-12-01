@@ -5,12 +5,15 @@ final class CommandCoordinator {
     private let store: DeviceStore
     private let transport: any BotTransport
     private let wakePause: Duration?
+    private let coordination: any SharedBotCoordinating
     private(set) var isBusy = false
 
-    init(store: DeviceStore, transport: any BotTransport, wakePause: Duration? = nil) {
+    init(store: DeviceStore, transport: any BotTransport, wakePause: Duration? = nil,
+         coordination: any SharedBotCoordinating = SharedBotAPI()) {
         self.store = store
         self.transport = transport
         self.wakePause = wakePause
+        self.coordination = coordination
     }
 
     func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?,
@@ -36,7 +39,60 @@ final class CommandCoordinator {
         let lease = try claim()
         defer { release(lease) }
         guard let saved = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
-        if let wakeAction = saved.wakeAction(for: action, at: Date()) {
+        if action != .info, let settings = saved.sharedBot {
+            return try await sendWithSharedTiming(action, to: saved, settings: settings, source: source,
+                                                  onPossibleWrite: onPossibleWrite, checkAccess: checkAccess)
+        }
+        return try await sendSequence(action, to: saved, source: source, recentSharedActivity: false,
+                                      onPossibleWrite: onPossibleWrite, checkAccess: checkAccess)
+    }
+
+    private func sendWithSharedTiming(_ action: BotAction, to saved: DeviceRecord, settings: SharedBotSettings,
+                                      source: CommandSource, onPossibleWrite: @escaping @MainActor () -> Void,
+                                      checkAccess: @escaping @MainActor () throws -> Void) async throws -> CommandAttempt {
+        let reservation: SharedBotLease
+        do {
+            try Task.checkCancellation()
+            reservation = try await coordination.claim(settings)
+        } catch {
+            let message = Task.isCancelled ? TransportFault.cancelled.localizedDescription : error.localizedDescription
+            return try recordNotSent(action, to: saved.id, source: source, message: message)
+        }
+
+        var possibleWrite = false
+        let outcome: Result<CommandAttempt, any Error>
+        do {
+            outcome = .success(try await sendSequence(
+                action, to: saved, source: source, recentSharedActivity: reservation.recentActivity,
+                onPossibleWrite: {
+                    possibleWrite = true
+                    onPossibleWrite()
+                },
+                checkAccess: {
+                    try checkAccess()
+                    try reservation.requireCurrent()
+                }
+            ))
+        } catch {
+            outcome = .failure(error)
+        }
+
+        let notice: String?
+        do {
+            try await coordination.finish(settings, lease: reservation, possibleWrite: possibleWrite)
+            notice = nil
+        } catch {
+            notice = "The server did not confirm release of the shared timing reservation. It will expire."
+        }
+        try? store.setSharedTimingNotice(saved.id, message: notice)
+        return try outcome.get()
+    }
+
+    private func sendSequence(_ action: BotAction, to saved: DeviceRecord, source: CommandSource,
+                              recentSharedActivity: Bool, onPossibleWrite: @escaping @MainActor () -> Void,
+                              checkAccess: @escaping @MainActor () throws -> Void) async throws -> CommandAttempt {
+        let id = saved.id
+        if !recentSharedActivity, let wakeAction = saved.wakeAction(for: action, at: Date()) {
             let wake = try await sendOne(wakeAction, to: id, source: source, purpose: .wake,
                                          onPossibleWrite: onPossibleWrite, checkAccess: checkAccess)
             guard wake.outcome == .acknowledged else {

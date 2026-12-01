@@ -2,13 +2,14 @@ import Darwin
 import Foundation
 
 enum StoreError: LocalizedError {
-    case busy, missingDevice, duplicateDevice, emptyName, invalidAttempt, unavailable, io, historyBusy, saveResult
+    case busy, missingDevice, duplicateDevice, duplicateSharedBot, emptyName, invalidAttempt, unavailable, io, historyBusy, saveResult
 
     var errorDescription: String? {
         switch self {
         case .busy: "Another Bluetooth operation is in progress."
         case .missingDevice: "This Bot is no longer saved."
         case .duplicateDevice: "This Bot is already saved."
+        case .duplicateSharedBot: "This shared Bot ID is already linked to another Bot on this iPhone."
         case .emptyName: "Enter a name for this Bot."
         case .invalidAttempt: "The command could not be safely recorded."
         case .unavailable: "Local storage is unavailable. Check the App Group signing configuration."
@@ -160,13 +161,41 @@ struct DeviceStore: Sendable {
         }
     }
 
+    func configureSharedBot(_ id: UUID, settings: SharedBotSettings?) throws -> SharedBotSettings? {
+        let lease = try acquireOperation()
+        defer { withExtendedLifetime(lease) {} }
+        try recoverInterrupted()
+        return try transaction { devices in
+            let index = try index(of: id, in: devices)
+            if let settings, devices.contains(where: {
+                $0.id != id && $0.sharedBot?.sharedID == settings.sharedID
+            }) {
+                throw StoreError.duplicateSharedBot
+            }
+            let previous = devices[index].sharedBot
+            devices[index].sharedBot = settings
+            devices[index].sharedTimingNotice = nil
+            return previous
+        }
+    }
+
+    func setSharedTimingNotice(_ id: UUID, message: String?) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            devices[index].sharedTimingNotice = message
+        }
+    }
+
     func remove(_ id: UUID) throws {
         let lease = try acquireOperation()
         defer { withExtendedLifetime(lease) {} }
         try recoverInterrupted()
-        try transaction { devices in
+        let removed = try transaction { devices in
             let index = try index(of: id, in: devices)
-            devices.remove(at: index)
+            return devices.remove(at: index)
+        }
+        if let sharedBot = removed.sharedBot {
+            SharedBotCredentials.delete(sharedBot.credentialID)
         }
     }
 

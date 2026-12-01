@@ -3,3 +3,5 @@
 Initial local implementation. Adds nearby Bot discovery, verified GATT setup, separate ON/OFF and PRESS actions, info and diagnostics, persistent acknowledgments with failure recovery, and app-target Shortcuts actions. See the [physical-device checklist](../../physical-device-checklist.md) for hardware and lifecycle release gates.
 
 Per-Bot thermostat wake setting offered during setup. Supports a verified single-tap command, separate wake history, adjustable wake delay, an updated PRESS confirmation, and dismissible command warnings.
+
+Background Shortcut actuation and optional shared timing for multiple iPhones using a per-Bot HTTPS reservation and activity service.

@@ -1,0 +1,200 @@
+"""Shared Bot timing and command reservations. The service never controls a Bot."""
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import time
+from contextlib import closing
+from http import HTTPStatus
+from uuid import UUID, uuid4
+
+
+LEASE_MS = 90_000
+IDLE_MS = 45_000
+ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify)")
+MAX_BODY = 1024
+
+
+class APIError(Exception):
+    def __init__(self, status, code):
+        self.status = status
+        self.code = code
+        super().__init__(code)
+
+
+def canonical_id(value):
+    if not isinstance(value, str):
+        raise ValueError("Expected a UUID")
+    canonical = str(UUID(value))
+    if value != canonical:
+        raise ValueError("Expected a canonical lowercase UUID")
+    return canonical
+
+
+def token_for(key, bot_id):
+    return hmac.new(key, ("bot-coordination-v1:" + bot_id).encode(), hashlib.sha256).hexdigest()
+
+
+class Reservations:
+    def __init__(self, db_path, clock_ms=None):
+        self.db_path = db_path
+        self.clock_ms = clock_ms or (lambda: time.time_ns() // 1_000_000)
+        with closing(self.connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS bots (
+                    bot_id TEXT PRIMARY KEY,
+                    last_possible_ms INTEGER,
+                    request_id TEXT,
+                    lease_until_ms INTEGER,
+                    finished_id TEXT
+                )
+            """)
+
+    def connect(self):
+        connection = sqlite3.connect(self.db_path, timeout=2)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def claim(self, bot_id, request_id):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock_ms()
+            db.execute("INSERT OR IGNORE INTO bots (bot_id) VALUES (?)", (bot_id,))
+            row = db.execute("SELECT * FROM bots WHERE bot_id = ?", (bot_id,)).fetchone()
+            last = row["last_possible_ms"]
+            expires = row["lease_until_ms"]
+            if row["request_id"] is not None and expires > now:
+                if row["request_id"] != request_id:
+                    raise APIError(HTTPStatus.CONFLICT, "busy")
+            else:
+                if request_id in (row["request_id"], row["finished_id"]):
+                    raise APIError(HTTPStatus.CONFLICT, "stale")
+                if expires is not None:
+                    # An abandoned reservation may have reached the phone's write.
+                    last = max(last or 0, expires)
+                expires = now + LEASE_MS
+                db.execute("""
+                    UPDATE bots SET last_possible_ms = ?, request_id = ?, lease_until_ms = ?,
+                        finished_id = COALESCE(request_id, finished_id)
+                    WHERE bot_id = ?
+                """, (last, request_id, expires, bot_id))
+            return {
+                "lease_ms": expires - now,
+                "recent_activity": last is not None and now - last <= IDLE_MS,
+            }
+
+    def finish(self, bot_id, request_id, possible_write):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock_ms()
+            row = db.execute("SELECT * FROM bots WHERE bot_id = ?", (bot_id,)).fetchone()
+            if row is None:
+                raise APIError(HTTPStatus.CONFLICT, "stale")
+            if row["finished_id"] == request_id:
+                return
+            if row["request_id"] != request_id or row["lease_until_ms"] <= now:
+                raise APIError(HTTPStatus.CONFLICT, "stale")
+            last = max(row["last_possible_ms"] or 0, now) if possible_write else row["last_possible_ms"]
+            db.execute("""
+                UPDATE bots SET last_possible_ms = ?, request_id = NULL, lease_until_ms = NULL, finished_id = ?
+                WHERE bot_id = ?
+            """, (last, request_id, bot_id))
+
+
+def read_body(environ):
+    size = int(environ.get("CONTENT_LENGTH") or 0)
+    if not 0 < size <= MAX_BODY:
+        raise ValueError("Invalid body size")
+    if environ.get("CONTENT_TYPE", "").split(";", 1)[0] != "application/json":
+        raise ValueError("Expected JSON")
+    value = json.loads(environ["wsgi.input"].read(size))
+    if not isinstance(value, dict):
+        raise ValueError("Expected an object")
+    return value
+
+
+def respond(start_response, status, body=None):
+    headers = [("Cache-Control", "no-store")]
+    payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+    if payload is not None:
+        headers.extend([("Content-Type", "application/json"), ("Content-Length", str(len(payload)))])
+    start_response(f"{status.value} {status.phrase}", headers)
+    return [] if payload is None else [payload]
+
+
+def create_app(db_path, key, clock_ms=None):
+    if len(key) != 32:
+        raise ValueError("The server key must contain 32 random bytes")
+    reservations = Reservations(db_path, clock_ms)
+
+    def application(environ, start_response):
+        try:
+            match = ROUTE.fullmatch(environ["PATH_INFO"])
+            if match is None or environ["REQUEST_METHOD"] != "POST":
+                raise APIError(HTTPStatus.NOT_FOUND, "not_found")
+            if environ.get("wsgi.url_scheme") != "https":
+                raise APIError(HTTPStatus.BAD_REQUEST, "https_required")
+            bot_id, operation = match.groups()
+            canonical_id(bot_id)
+            authorization = environ.get("HTTP_AUTHORIZATION", "")
+            supplied = authorization.encode("utf-8")
+            expected = ("Bearer " + token_for(key, bot_id)).encode()
+            if not hmac.compare_digest(supplied, expected):
+                raise APIError(HTTPStatus.UNAUTHORIZED, "unauthorized")
+
+            body = read_body(environ)
+            if operation == "verify":
+                if body:
+                    raise ValueError("Unexpected field")
+                return respond(start_response, HTTPStatus.NO_CONTENT)
+            request_id = canonical_id(body.get("request_id"))
+            if operation == "claim":
+                if set(body) != {"request_id"}:
+                    raise ValueError("Unexpected field")
+                return respond(start_response, HTTPStatus.OK, reservations.claim(bot_id, request_id))
+
+            if set(body) != {"request_id", "possible_write"} or type(body["possible_write"]) is not bool:
+                raise ValueError("Expected a Boolean possible_write")
+            reservations.finish(bot_id, request_id, body["possible_write"])
+            return respond(start_response, HTTPStatus.NO_CONTENT)
+        except ValueError:
+            return respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
+        except APIError as error:
+            return respond(start_response, error.status, {"error": error.code})
+        except sqlite3.Error:
+            return respond(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "store_unavailable"})
+
+    return application
+
+
+def key_from_environment():
+    try:
+        key = bytes.fromhex(os.environ.get("BOT_COORDINATION_KEY", ""))
+    except ValueError:
+        key = b""
+    if len(key) != 32:
+        raise SystemExit("Set BOT_COORDINATION_KEY to a secret, random 32-byte value encoded as hex.")
+    return key
+
+
+def from_environment():
+    return create_app(os.environ["BOT_COORDINATION_DB"], key_from_environment())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Issue a scoped credential for one shared Bot.")
+    parser.add_argument("command", choices=["issue"])
+    parser.parse_args()
+    key = key_from_environment()
+    bot_id = str(uuid4())
+    print("Shared Bot ID:", bot_id)
+    print("Access token:", token_for(key, bot_id))
+
+
+if __name__ == "__main__":
+    main()

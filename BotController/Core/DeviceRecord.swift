@@ -109,6 +109,8 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
     var configuredWakeDelay: Int?
     var lastActuationWriteAt: Date?
     var dismissedWarningIDs: Set<UUID>?
+    var sharedBot: SharedBotSettings?
+    var sharedTimingNotice: String?
     // Retained independently of the bounded history. Info and failed writes cannot hide it.
     var latestPhysicalUncertainty: CommandAttempt?
 

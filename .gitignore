@@ -4,3 +4,7 @@ DerivedData/
 *.xcresult
 xcuserdata/
 *.local.xcconfig
+
+__pycache__/
+*.sqlite*
+.env

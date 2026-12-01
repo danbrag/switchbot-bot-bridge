@@ -61,11 +61,15 @@ private func runAction(_ action: BotAction, id: UUID) async throws -> String {
         var failure = "\(current.labels.name) \(action.title): \(result.outcome.title)."
         if let details = result.message { failure += " \(details)" }
         if result.outcome == .notSent && !possibleWrite {
-            failure += " Open Bot Controller to send the command directly."
+            failure += " Open Bot Controller to inspect the device card and send the command there if appropriate."
         }
         throw ShortcutFailure.command(failure)
     }
-    return "\(current.labels.name) acknowledged \(action.title)."
+    var message = "\(current.labels.name) acknowledged \(action.title)."
+    if let notice = (try? store.devices())?.first(where: { $0.id == id })?.sharedTimingNotice {
+        message += " \(notice)"
+    }
+    return message
 }
 
 @MainActor

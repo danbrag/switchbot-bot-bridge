@@ -159,6 +159,10 @@ private struct DeviceCard: View {
                device.dismissedWarningIDs?.contains(attempt.id) != true {
                 attemptStatus(attempt)
             }
+            if let notice = device.sharedTimingNotice {
+                StatusPanel(title: "Shared timing", message: notice, icon: "antenna.radiowaves.left.and.right",
+                            tint: palette.warning)
+            }
             if device.requiresAuthentication {
                 StatusPanel(title: "Authentication required", message: "Password-protected Bots are unsupported.",
                             icon: "lock", tint: palette.warning)

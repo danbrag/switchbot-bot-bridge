@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0CB24FAF4CDFFCCA18A2F3DE /* CommandCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E47581AADA016431131EC55 /* CommandCoordinator.swift */; };
 		21B8DE82B9EF4EF099859481 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2F916F5841EF208791387FC2 /* Assets.xcassets */; };
+		24F4D3762024BAB5B65FFE59 /* SharedBotCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */; };
 		263A98E556454C23D20B6ECB /* BotProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCACAA36AC90ADDF92D49478 /* BotProtocolTests.swift */; };
 		47B0EDC14DFB71469FA7442E /* BLEDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F560FD1DB793AB5F204ADF65 /* BLEDiscovery.swift */; };
 		841A503F74187F642CE81DC2 /* BLETransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8061FE1C83D47B2E2544FC /* BLETransport.swift */; };
@@ -23,6 +24,7 @@
 		DDE789D052CFB083228B6524 /* SimulatedFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BAA1C61BCC21086DA34343 /* SimulatedFlowTests.swift */; };
 		DE5E7FC24DB588B95F832C88 /* BotControllerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B0D57A9444400A8C3E3C5B /* BotControllerApp.swift */; };
 		DF2956F6E4CA0AE61C84056B /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B75565218E0F7B0F3C5B5292 /* DevicesView.swift */; };
+		F3263A6D31BBA2781AC76589 /* SharedTimingEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5519C77FB8E87C7E5F879F21 /* SharedTimingEditor.swift */; };
 		F409D160131E98A9EE8C5A1E /* BotProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 577C439AA6B3AE662AE752BF /* BotProtocol.swift */; };
 		F4298E0356B0021BFE434C47 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286AF4807367D3D8E1D6B98A /* AppModel.swift */; };
 /* End PBXBuildFile section */
@@ -53,11 +55,13 @@
 		286AF4807367D3D8E1D6B98A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		2B79A6F9694602A893D541F5 /* CoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoordinatorTests.swift; sourceTree = "<group>"; };
 		2F916F5841EF208791387FC2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5519C77FB8E87C7E5F879F21 /* SharedTimingEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedTimingEditor.swift; sourceTree = "<group>"; };
 		577C439AA6B3AE662AE752BF /* BotProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotProtocol.swift; sourceTree = "<group>"; };
 		63A122E0D2772EC85EDEFFAA /* MockBluetooth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockBluetooth.swift; sourceTree = "<group>"; };
 		86A7D91AD0E99E939CCCAE2A /* DeviceDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDetails.swift; sourceTree = "<group>"; };
 		9E47581AADA016431131EC55 /* CommandCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandCoordinator.swift; sourceTree = "<group>"; };
 		B75565218E0F7B0F3C5B5292 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBotCoordination.swift; sourceTree = "<group>"; };
 		C850D404453D08A10AA372F1 /* Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		D7FB9BC1FDC5077591D6A384 /* DiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryView.swift; sourceTree = "<group>"; };
 		D9BAA1C61BCC21086DA34343 /* SimulatedFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatedFlowTests.swift; sourceTree = "<group>"; };
@@ -103,6 +107,7 @@
 				9E47581AADA016431131EC55 /* CommandCoordinator.swift */,
 				0393C41C94C65B57073EAABD /* DeviceRecord.swift */,
 				25172ECD50FFF4398DAED25A /* DeviceStore.swift */,
+				BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */,
 				C850D404453D08A10AA372F1 /* Transport.swift */,
 			);
 			path = Core;
@@ -146,6 +151,7 @@
 				86A7D91AD0E99E939CCCAE2A /* DeviceDetails.swift */,
 				B75565218E0F7B0F3C5B5292 /* DevicesView.swift */,
 				D7FB9BC1FDC5077591D6A384 /* DiscoveryView.swift */,
+				5519C77FB8E87C7E5F879F21 /* SharedTimingEditor.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -305,6 +311,8 @@
 				DF2956F6E4CA0AE61C84056B /* DevicesView.swift in Sources */,
 				A45A368F29EA3377DCCCE761 /* DiscoveryView.swift in Sources */,
 				BFADE54767A8DF621CA9C8C2 /* MockBluetooth.swift in Sources */,
+				24F4D3762024BAB5B65FFE59 /* SharedBotCoordination.swift in Sources */,
+				F3263A6D31BBA2781AC76589 /* SharedTimingEditor.swift in Sources */,
 				DD0EDFB7A02B94558A622CF5 /* Transport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

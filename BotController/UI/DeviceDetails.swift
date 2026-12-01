@@ -6,6 +6,7 @@ struct DeviceDetails: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showLabels = false
     @State private var showRelink = false
+    @State private var showSharedTiming = false
     @State private var confirmRemoval = false
     @State private var confirmPress = false
 
@@ -57,6 +58,17 @@ struct DeviceDetails: View {
                 } footer: {
                     Text("PRESS sends a separate Bot command. Its motion depends on the Bot’s mode.")
                 }
+                if !model.simulated {
+                    Section {
+                        Button {
+                            showSharedTiming = true
+                        } label: {
+                            LabeledContent("Shared command timing", value: device.sharedBot == nil ? "Off" : "On")
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(model.work != nil || model.storageIssue != nil)
+                    }
+                }
                 history(device)
                 Section {
                     Button("Edit name and labels", systemImage: "pencil") { showLabels = true }
@@ -80,6 +92,9 @@ struct DeviceDetails: View {
             }
             .sheet(isPresented: $showRelink) {
                 DiscoveryView(model: model, replacing: id)
+            }
+            .sheet(isPresented: $showSharedTiming) {
+                SharedTimingEditor(device: device, model: model)
             }
             .alert("Send PRESS?", isPresented: $confirmPress) {
                 Button("Send PRESS") { model.send(.press, device: id) }

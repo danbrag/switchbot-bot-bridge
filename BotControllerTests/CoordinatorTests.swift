@@ -300,6 +300,104 @@ final class CoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testSharedTimingMapsTwoPhonesToTheSameBotWithoutMixingOtherBots() async throws {
+        let server = MockSharedTiming()
+        let firstPhone = try Fixture(coordination: server)
+        let secondPhone = try Fixture(coordination: server)
+        let otherBot = try Fixture(coordination: server)
+        defer {
+            firstPhone.cleanUp()
+            secondPhone.cleanUp()
+            otherBot.cleanUp()
+        }
+        let sharedID = UUID()
+        try firstPhone.useSharedBot(sharedID)
+        try secondPhone.useSharedBot(sharedID)
+        try otherBot.useSharedBot(UUID())
+        XCTAssertNotEqual(firstPhone.id, secondPhone.id)
+
+        let firstResult = try await firstPhone.send(.on)
+        XCTAssertEqual(firstResult.outcome, .acknowledged)
+        XCTAssertEqual(firstPhone.mock.writes, [.off, .on])
+        let secondResult = try await secondPhone.send(.off)
+        XCTAssertEqual(secondResult.outcome, .acknowledged)
+        XCTAssertEqual(secondPhone.mock.writes, [.off])
+        let thirdResult = try await otherBot.send(.on)
+        XCTAssertEqual(thirdResult.outcome, .acknowledged)
+        XCTAssertEqual(otherBot.mock.writes, [.off, .on])
+
+        let reports = await server.finished
+        let otherID = try XCTUnwrap(try otherBot.record().sharedBot?.sharedID)
+        XCTAssertEqual(reports.map(\.sharedID), [sharedID, sharedID, otherID])
+        XCTAssertTrue(reports.allSatisfy(\.possibleWrite))
+    }
+
+    @MainActor
+    func testUnavailableSharedTimingLeavesActuationUnsentAndInfoLocal() async throws {
+        let server = MockSharedTiming(claimFault: .unavailable)
+        let fixture = try Fixture(coordination: server)
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+
+        let result = try await fixture.send(.on)
+        XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertTrue(result.message?.contains("shared timing server") == true)
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+        let info = try await fixture.send(.info)
+        XCTAssertEqual(info.outcome, .acknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.info])
+        let claimCount = await server.claimCount
+        XCTAssertEqual(claimCount, 1)
+    }
+
+    @MainActor
+    func testExpiredSharedReservationNeverReachesTheWire() async throws {
+        let server = MockSharedTiming(leaseDuration: .zero)
+        let fixture = try Fixture(coordination: server)
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+
+        let result = try await fixture.send(.on)
+        XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+        let reports = await server.finished
+        XCTAssertEqual(reports.map(\.possibleWrite), [false])
+    }
+
+    @MainActor
+    func testSharedFinishFailureKeepsAcknowledgedCommandAndReportsSyncNotice() async throws {
+        let server = MockSharedTiming(finishFault: .unavailable)
+        let fixture = try Fixture(coordination: server)
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+
+        let result = try await fixture.send(.off)
+        XCTAssertEqual(result.outcome, .acknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.off, .off])
+        let saved = try fixture.record()
+        XCTAssertEqual(saved.lastAcknowledged?.direction, .off)
+        XCTAssertNotNil(saved.sharedTimingNotice)
+    }
+
+    @MainActor
+    func testSharedIdentifierCanOnlyLinkOneLocalBotAndEndpointUsesHTTPS() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+        let settings = try XCTUnwrap(try fixture.record().sharedBot)
+        try fixture.store.add(peripheralID: UUID(), labels: DeviceLabels(name: "Other Bot"), protected: false)
+        let other = try XCTUnwrap(fixture.store.devices().first(where: { $0.id != fixture.id }))
+        XCTAssertThrowsError(try fixture.store.configureSharedBot(other.id, settings: settings)) { error in
+            guard case StoreError.duplicateSharedBot = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+
+        XCTAssertEqual(try SharedBotSettings.serverURL("https://EXAMPLE.COM:443/").absoluteString, "https://example.com")
+        XCTAssertThrowsError(try SharedBotSettings.serverURL("http://example.com"))
+        XCTAssertThrowsError(try SharedBotSettings.serverURL("https://user@example.com"))
+        XCTAssertThrowsError(try SharedBotSettings.serverURL("https://example.com?token=hidden"))
+    }
+
+    @MainActor
     func testHistoryBoundAndPerDeviceIndependence() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -327,15 +425,22 @@ private struct Fixture {
     let coordinator: CommandCoordinator
     let id: UUID
 
-    init() throws {
+    init(coordination: any SharedBotCoordinating = SharedBotAPI()) throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = DeviceStore(directory: directory)
         mock = MockBluetooth()
         mock.delay = .zero
-        coordinator = CommandCoordinator(store: store, transport: mock, wakePause: .zero)
+        coordinator = CommandCoordinator(store: store, transport: mock, wakePause: .zero, coordination: coordination)
         try store.add(peripheralID: mock.candidates[0].id, labels: DeviceLabels(name: "Test Bot"), protected: false)
         id = try XCTUnwrap(store.devices().first?.id)
+    }
+
+    func useSharedBot(_ sharedID: UUID) throws {
+        let endpoint = try SharedBotSettings.serverURL("https://timing.example.com")
+        _ = try store.configureSharedBot(id, settings: SharedBotSettings(server: endpoint, sharedID: sharedID,
+                                                                        credentialID: UUID()))
+        try store.configureWake(id, tap: .off, delay: 4)
     }
 
     func send(_ action: BotAction) async throws -> CommandAttempt {
@@ -347,4 +452,39 @@ private struct Fixture {
     }
 
     func cleanUp() { try? FileManager.default.removeItem(at: store.directory) }
+}
+
+
+private actor MockSharedTiming: SharedBotCoordinating {
+    struct Completion: Sendable {
+        let sharedID: UUID
+        let possibleWrite: Bool
+    }
+
+    private let claimFault: SharedBotError?
+    private let finishFault: SharedBotError?
+    private let leaseDuration: Duration
+    private var recent: Set<UUID> = []
+    private(set) var claimCount = 0
+    private(set) var finished: [Completion] = []
+
+    init(claimFault: SharedBotError? = nil, finishFault: SharedBotError? = nil,
+         leaseDuration: Duration = .seconds(90)) {
+        self.claimFault = claimFault
+        self.finishFault = finishFault
+        self.leaseDuration = leaseDuration
+    }
+
+    func claim(_ settings: SharedBotSettings) throws -> SharedBotLease {
+        claimCount += 1
+        if let claimFault { throw claimFault }
+        return SharedBotLease(requestID: UUID(), recentActivity: recent.contains(settings.sharedID),
+                              deadline: ContinuousClock.now + leaseDuration)
+    }
+
+    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) throws {
+        finished.append(Completion(sharedID: settings.sharedID, possibleWrite: possibleWrite))
+        if let finishFault { throw finishFault }
+        if possibleWrite { recent.insert(settings.sharedID) }
+    }
 }

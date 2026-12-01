@@ -31,12 +31,14 @@ final class CommandCoordinator {
     }
 
     func send(_ action: BotAction, to id: UUID, source: CommandSource,
+              onPossibleWrite: @escaping @MainActor () -> Void = {},
               checkAccess: @escaping @MainActor () throws -> Void = {}) async throws -> CommandAttempt {
         let lease = try claim()
         defer { release(lease) }
         guard let saved = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
         if let wakeAction = saved.wakeAction(for: action, at: Date()) {
-            let wake = try await sendOne(wakeAction, to: id, source: source, purpose: .wake, checkAccess: checkAccess)
+            let wake = try await sendOne(wakeAction, to: id, source: source, purpose: .wake,
+                                         onPossibleWrite: onPossibleWrite, checkAccess: checkAccess)
             guard wake.outcome == .acknowledged else {
                 return try recordNotSent(action, to: id, source: source,
                                          message: "Wake tap: \(wake.outcome.title). \(wake.message ?? "")")
@@ -48,7 +50,8 @@ final class CommandCoordinator {
                                          message: "Cancelled after the wake tap.")
             }
         }
-        return try await sendOne(action, to: id, source: source, checkAccess: checkAccess)
+        return try await sendOne(action, to: id, source: source,
+                                 onPossibleWrite: onPossibleWrite, checkAccess: checkAccess)
     }
 
     private func recordNotSent(_ action: BotAction, to id: UUID, source: CommandSource,
@@ -59,6 +62,7 @@ final class CommandCoordinator {
 
     private func sendOne(_ action: BotAction, to id: UUID, source: CommandSource,
                          purpose: AttemptPurpose? = nil,
+                         onPossibleWrite: @escaping @MainActor () -> Void,
                          checkAccess: @escaping @MainActor () throws -> Void) async throws -> CommandAttempt {
         let (device, attempt) = try store.begin(id, action: action, source: source, purpose: purpose)
         NotificationCenter.default.post(name: DeviceStore.didChange, object: nil)
@@ -70,6 +74,7 @@ final class CommandCoordinator {
             report = await transport.run(peripheralID: device.peripheralID, action: action) { [store] in
                 try checkAccess()
                 try store.markPossibleWrite(id, attemptID: attempt.id)
+                onPossibleWrite()
             }
         } catch {
             report = TransportReport(fault: error)

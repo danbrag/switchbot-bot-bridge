@@ -28,15 +28,15 @@ For additional runs, record the iPhone model, iOS version, app build, Bot model 
 
 Run after the foreground checklist passes. In each lifecycle state use Turn Bot On and Turn Bot Off only when the arm can safely move and someone can observe it. Compare the Shortcut output, motion and persisted history. Check **Get Last Command** without expecting a connection.
 
-The read-only **Get Last Command** action passed on the test iPhone. In Shortcuts it resolved the saved Bot and displayed the persisted OFF acknowledgment and timestamp. The ON/OFF Shortcut lifecycle rows below cover the separate write path. On locked or force-quit paths, inspect actual system authentication, foreground launch or failure behavior.
+**Get Last Command** returned the saved OFF acknowledgment and timestamp on the test iPhone. With the original foreground Shortcut build, Dan ran OFF after idle and saw a wake tap followed by OFF. He then ran ON immediately and confirmed that it skipped the wake tap. The updated actions request background execution. Record the observed app presentation, physical motion and history for each state.
 
 | Starting state | Pass condition | Result |
 |---|---|---|
-| Foreground | Saved selection resolves exactly once, acknowledgment is persisted, and invalid/unreachable devices fail visibly. | OWNER |
-| Background | System brings the app forward for actuation or reports that interaction is required. Successful output follows a saved acknowledgment. | OWNER |
-| Suspended | Same condition after the app has been idle. | OWNER |
-| Locked | System requests authentication and foreground interaction or reports failure. No silent actuation or success. | OWNER |
-| Force-quit | Foreground launch and acknowledgment, or a visible failure. No silent actuation or success. | OWNER |
+| Unlocked, Shortcuts visible | Bot Controller stays in the background if iOS and Bluetooth allow it. The saved Bot acknowledges once and history records the Shortcut source. | PASS. Dan confirmed the updated Shortcut ran without opening Bot Controller on the unlocked iPhone. |
+| Background | Run from another app or a system entry point. Check the same expected result. | OWNER |
+| Suspended | Repeat after Bot Controller has been idle. A connection failure before any possible write can offer the device card as a manual fallback. | OWNER |
+| Locked | Observe the system’s local authentication and whether a handoff can proceed after unlock. A failure should be visible. | OWNER |
+| Force-quit | Observe whether iOS launches the action in the background or returns a failure. Check history before choosing any further action. | OWNER |
 | Widgets / Control Center | Run separate tests once these integrations exist. | N/A |
 
 ## Record latency

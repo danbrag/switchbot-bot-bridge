@@ -239,7 +239,7 @@ struct ThermostatWakeSection: View {
                 }
             }
         } footer: {
-            Text("After more than 45 seconds since the last Bot action, ON and OFF send the wake command before continuing. Choose a command you’ve tested on this Bot. An extra tap can act on a thermostat that is already awake.")
+            Text("After more than 45 seconds without a Bot action from this iPhone, ON and OFF send the wake command before continuing. Choose a command you’ve tested on this Bot. An extra tap can act on a thermostat that is already awake.")
         }
     }
 

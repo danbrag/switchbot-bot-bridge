@@ -140,11 +140,14 @@ final class CoordinatorTests: XCTestCase {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         var checks = 0
-        let result = try await fixture.coordinator.send(.on, to: fixture.id, source: .shortcut) {
+        var possibleWrites = 0
+        let result = try await fixture.coordinator.send(.on, to: fixture.id, source: .shortcut,
+                                                        onPossibleWrite: { possibleWrites += 1 }) {
             checks += 1
             if checks == 2 { throw TransportFault.openApp }
         }
         XCTAssertEqual(checks, 2)
+        XCTAssertEqual(possibleWrites, 0)
         XCTAssertEqual(result.outcome, .notSent)
         XCTAssertTrue(fixture.mock.writes.isEmpty)
     }
@@ -258,8 +261,11 @@ final class CoordinatorTests: XCTestCase {
         defer { fixture.cleanUp() }
         try fixture.store.configureWake(fixture.id, tap: .off, delay: 4)
         fixture.mock.scenario = .afterWriteTimeout
-        let result = try await fixture.send(.on)
+        var possibleWrites = 0
+        let result = try await fixture.coordinator.send(.on, to: fixture.id, source: .shortcut,
+                                                        onPossibleWrite: { possibleWrites += 1 })
         XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertEqual(possibleWrites, 1)
         XCTAssertEqual(fixture.mock.writes, [.off])
         let saved = try fixture.record()
         XCTAssertNil(saved.lastAcknowledged)
@@ -279,10 +285,10 @@ final class CoordinatorTests: XCTestCase {
                                      packet: MockBluetooth.onPacket, timing: nil, errorMessage: nil, responseDate: old)
         try fixture.store.configureWake(fixture.id, tap: .off, delay: 4)
         var checks = 0
-        let command = try await fixture.coordinator.send(.off, to: fixture.id, source: .shortcut) {
+        let command = try await fixture.coordinator.send(.off, to: fixture.id, source: .shortcut, checkAccess: {
             checks += 1
             if checks == 3 { throw TransportFault.openApp }
-        }
+        })
         XCTAssertEqual(command.outcome, .notSent)
         let saved = try fixture.record()
         XCTAssertEqual(saved.wakeTap, .off)

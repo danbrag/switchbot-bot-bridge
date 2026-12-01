@@ -52,7 +52,7 @@ struct DevicesView: View {
                                    dismissWarning: { model.dismissWarning(device.id, attemptID: $0) })
                     }
                     if !model.devices.isEmpty {
-                        Text("Physical state is unknown. Manual and external changes may go unseen.")
+                        Text("History comes from this iPhone. Physical state and commands from other devices are unknown.")
                             .font(.footnote)
                             .foregroundStyle(palette.secondary)
                             .padding(.horizontal, 4)

@@ -49,36 +49,39 @@ private func runAction(_ action: BotAction, id: UUID) async throws -> String {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--simulate") { throw TransportFault.openApp }
     #endif
-    guard let coordinator = AppServices.coordinator else { throw StoreError.unavailable }
-    // The scene may still be coming forward after a cold start. Before writing,
-    // require a foreground app again, including after any connection delay.
-    for _ in 0..<20 where UIApplication.shared.applicationState != .active {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-    try requireForeground()
+    try requireShortcutAccess()
     let store = try AppServices.live.get()
+    guard let coordinator = AppServices.coordinator else { throw StoreError.unavailable }
     guard let current = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
-    let result = try await coordinator.send(action, to: id, source: .shortcut, checkAccess: requireForeground)
+    var possibleWrite = false
+    let result = try await coordinator.send(action, to: id, source: .shortcut,
+                                            onPossibleWrite: { possibleWrite = true },
+                                            checkAccess: requireShortcutAccess)
     guard result.outcome == .acknowledged else {
-        throw ShortcutFailure.command("\(current.labels.name): \(result.outcome.title). \(result.message ?? "")")
+        var failure = "\(current.labels.name) \(action.title): \(result.outcome.title)."
+        if let details = result.message { failure += " \(details)" }
+        if result.outcome == .notSent && !possibleWrite {
+            failure += " Open Bot Controller to send the command directly."
+        }
+        throw ShortcutFailure.command(failure)
     }
     return "\(current.labels.name) acknowledged \(action.title)."
 }
 
 @MainActor
-private func requireForeground() throws {
-    guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else {
-        throw TransportFault.openApp
+private func requireShortcutAccess() throws {
+    guard UIApplication.shared.isProtectedDataAvailable else {
+        throw ShortcutFailure.command("Unlock this iPhone to access Bot Controller’s saved devices.")
     }
 }
 
 struct TurnBotOnIntent: AppIntent {
     static let title: LocalizedStringResource = "Turn Bot On"
-    static let description: IntentDescription? = "Opens Bot Controller and sends ON to a saved nearby Bot."
-    static let openAppWhenRun = true
+    static let description: IntentDescription? = "Sends ON to a saved nearby Bot over Bluetooth."
+    static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @available(iOS 26.0, *)
-    static let supportedModes: IntentModes = .foreground(.immediate)
+    static let supportedModes: IntentModes = .background
     @available(iOS 27.0, *)
     static let allowedExecutionTargets: IntentExecutionTargets = .main
 
@@ -96,11 +99,11 @@ struct TurnBotOnIntent: AppIntent {
 
 struct TurnBotOffIntent: AppIntent {
     static let title: LocalizedStringResource = "Turn Bot Off"
-    static let description: IntentDescription? = "Opens Bot Controller and sends OFF to a saved nearby Bot."
-    static let openAppWhenRun = true
+    static let description: IntentDescription? = "Sends OFF to a saved nearby Bot over Bluetooth."
+    static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @available(iOS 26.0, *)
-    static let supportedModes: IntentModes = .foreground(.immediate)
+    static let supportedModes: IntentModes = .background
     @available(iOS 27.0, *)
     static let allowedExecutionTargets: IntentExecutionTargets = .main
 
@@ -136,9 +139,9 @@ struct GetLastCommandIntent: AppIntent {
         let store = try AppServices.live.get()
         try store.recoverIfIdle()
         guard let current = try store.devices().first(where: { $0.id == bot.id }) else { throw StoreError.missingDevice }
-        var message = "\(current.labels.name) has no acknowledged ON or OFF command yet."
+        var message = "This iPhone has no acknowledged ON or OFF command for \(current.labels.name) yet."
         if let acknowledged = current.lastAcknowledged {
-            message = "Last acknowledged command for \(current.labels.name): \(acknowledged.direction.title) at \(acknowledged.date.formatted(date: .abbreviated, time: .shortened))."
+            message = "Last acknowledged command on this iPhone for \(current.labels.name): \(acknowledged.direction.title) at \(acknowledged.date.formatted(date: .abbreviated, time: .shortened))."
         }
         if let attempt = current.latestAttempt, attempt.isPending {
             message += " \(attempt.title) is in progress."

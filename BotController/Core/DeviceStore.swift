@@ -1,0 +1,235 @@
+import Darwin
+import Foundation
+
+enum StoreError: LocalizedError {
+    case busy, missingDevice, duplicateDevice, emptyName, invalidAttempt, unavailable, io, historyBusy, saveResult
+
+    var errorDescription: String? {
+        switch self {
+        case .busy: "Another Bluetooth operation is in progress."
+        case .missingDevice: "This Bot is no longer saved."
+        case .duplicateDevice: "This Bot is already saved."
+        case .emptyName: "Enter a name for this Bot."
+        case .invalidAttempt: "The command could not be safely recorded."
+        case .unavailable: "Local storage is unavailable. Check the App Group signing configuration."
+        case .historyBusy: "Local history is busy. Try again in a moment."
+        case .saveResult: "The command result couldn’t be saved. Check the physical device before trying again."
+        case .io: "Bot Controller could not access its local history."
+        }
+    }
+}
+
+final class FileLease {
+    private let descriptor: Int32
+
+    init?(_ url: URL) throws {
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw StoreError.io }
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            if errno == EINTR { continue }
+            let busy = errno == EWOULDBLOCK
+            close(fd)
+            if busy { return nil }
+            throw StoreError.io
+        }
+        descriptor = fd
+    }
+
+    deinit { close(descriptor) }
+}
+
+struct DeviceStore: Sendable {
+    static let didChange = Notification.Name("BotControllerStoreDidChange")
+
+    let directory: URL
+    private var stateFile: URL { directory.appending(path: "devices.json") }
+    private var operationLock: URL { directory.appending(path: "bluetooth.lock") }
+    private var stateLock: URL { directory.appending(path: "devices.lock") }
+
+    static func live() throws -> Self {
+        let manager = FileManager.default
+        let group = Bundle.main.object(forInfoDictionaryKey: "BotControllerAppGroup") as? String ?? ""
+        #if targetEnvironment(simulator)
+        let root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #else
+        let root: URL
+        if group.isEmpty {
+            root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        } else {
+            guard let shared = manager.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+                throw StoreError.unavailable
+            }
+            root = shared
+        }
+        #endif
+        var directory = root.appending(path: "BotController", directoryHint: .isDirectory)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        return Self(directory: directory)
+    }
+
+    func acquireOperation() throws -> FileLease {
+        guard let lease = try FileLease(operationLock) else { throw StoreError.busy }
+        return lease
+    }
+
+    func recoverIfIdle() throws {
+        guard let lease = try FileLease(operationLock) else { return }
+        defer { withExtendedLifetime(lease) {} }
+        try recoverInterrupted()
+    }
+
+    // Caller must own the operation lease. Loss of the process releases that lease.
+    func recoverInterrupted() throws {
+        try transaction { devices in
+            for index in devices.indices {
+                guard var attempt = devices[index].latestAttempt, attempt.isPending else { continue }
+                let possiblySent = attempt.outcome == .possiblySent
+                attempt.outcome = possiblySent ? .unknown : .notSent
+                attempt.finishedAt = Date()
+                attempt.message = possiblySent
+                    ? "The previous session ended before the Bot’s reply could be saved."
+                    : "The previous session ended before the command was sent."
+                devices[index].complete(attempt, info: nil)
+            }
+        }
+    }
+
+    func devices() throws -> [DeviceRecord] { try transaction { $0 } }
+
+    func add(peripheralID: UUID, labels: DeviceLabels, protected: Bool) throws {
+        try save(peripheralID: peripheralID, labels: labels, protected: protected, replacing: nil)
+    }
+
+    func relink(_ id: UUID, peripheralID: UUID, protected: Bool) throws {
+        try save(peripheralID: peripheralID, labels: nil, protected: protected, replacing: id)
+    }
+
+    private func save(peripheralID: UUID, labels: DeviceLabels?, protected: Bool, replacing id: UUID?) throws {
+        try transaction { devices in
+            guard !devices.contains(where: { $0.peripheralID == peripheralID && $0.id != id }) else {
+                throw StoreError.duplicateDevice
+            }
+            if let id {
+                let index = try index(of: id, in: devices)
+                guard devices[index].latestAttempt?.isPending != true else { throw StoreError.busy }
+                devices[index].peripheralID = peripheralID
+                devices[index].requiresAuthentication = protected
+            } else {
+                guard let labels = labels?.trimmed, !labels.name.isEmpty else { throw StoreError.emptyName }
+                devices.append(DeviceRecord(id: UUID(), peripheralID: peripheralID, labels: labels,
+                                            requiresAuthentication: protected))
+            }
+        }
+    }
+
+    func rename(_ id: UUID, labels: DeviceLabels) throws {
+        let labels = labels.trimmed
+        guard !labels.name.isEmpty else { throw StoreError.emptyName }
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            devices[index].labels = labels
+        }
+    }
+
+    func remove(_ id: UUID) throws {
+        let lease = try acquireOperation()
+        defer { withExtendedLifetime(lease) {} }
+        try recoverInterrupted()
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            devices.remove(at: index)
+        }
+    }
+
+    func begin(_ id: UUID, action: BotAction, source: CommandSource) throws -> (DeviceRecord, CommandAttempt) {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            guard devices[index].latestAttempt?.isPending != true else { throw StoreError.busy }
+            let attempt = CommandAttempt(id: UUID(), action: action, source: source, startedAt: Date(),
+                                         outcome: .preparing)
+            devices[index].latestAttempt = attempt
+            return (devices[index], attempt)
+        }
+    }
+
+    func markPossibleWrite(_ id: UUID, attemptID: UUID) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            guard var attempt = devices[index].latestAttempt,
+                  attempt.id == attemptID, attempt.outcome == .preparing else { throw StoreError.invalidAttempt }
+            attempt.outcome = .possiblySent
+            devices[index].latestAttempt = attempt
+        }
+    }
+
+    func finish(_ id: UUID, attemptID: UUID, reply: BotReply?, packet: Data?,
+                timing: CommandTiming?, errorMessage: String?, responseDate: Date? = nil) throws -> CommandAttempt {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            guard var attempt = devices[index].latestAttempt, attempt.id == attemptID, attempt.isPending else {
+                throw StoreError.invalidAttempt
+            }
+            attempt.finishedAt = responseDate ?? Date()
+            attempt.rawReply = packet
+            attempt.timing = timing
+            attempt.message = errorMessage
+            var snapshot: BotInfo?
+            switch reply {
+            case let .acknowledged(info):
+                guard attempt.outcome == .possiblySent else { throw StoreError.invalidAttempt }
+                attempt.outcome = .acknowledged
+                snapshot = info
+            case let .rejected(status):
+                guard attempt.outcome == .possiblySent else { throw StoreError.invalidAttempt }
+                attempt.outcome = .rejected
+                attempt.message = BotProtocol.rejectionMessage(status)
+                if status == 0x07 || status == 0x09 || status == 0x0A {
+                    devices[index].requiresAuthentication = true
+                }
+            case nil:
+                attempt.outcome = attempt.outcome == .possiblySent ? .unknown : .notSent
+            }
+            devices[index].complete(attempt, info: snapshot)
+            return attempt
+        }
+    }
+
+    private func index(of id: UUID, in devices: [DeviceRecord]) throws -> Int {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { throw StoreError.missingDevice }
+        return index
+    }
+
+    private func acquireState() throws -> FileLease {
+        // The peer could be suspended while holding the lock. Wait briefly for a
+        // normal atomic replacement and return an error if it does not finish.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(75))
+        repeat {
+            if let lease = try FileLease(stateLock) { return lease }
+            Thread.sleep(forTimeInterval: 0.005)
+        } while clock.now < deadline
+        throw StoreError.historyBusy
+    }
+
+    private func transaction<Result>(_ update: (inout [DeviceRecord]) throws -> Result) throws -> Result {
+        let lease = try acquireState()
+        defer { withExtendedLifetime(lease) {} }
+        let original: [DeviceRecord]
+        do {
+            original = try JSONDecoder().decode([DeviceRecord].self, from: Data(contentsOf: stateFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            original = []
+        }
+        var devices = original
+        let result = try update(&devices)
+        if devices != original {
+            let data = try JSONEncoder().encode(devices)
+            try data.write(to: stateFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        return result
+    }
+}

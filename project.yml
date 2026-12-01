@@ -1,0 +1,71 @@
+name: BotController
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  BotController:
+    type: application
+    platform: iOS
+    sources: [BotController]
+    info:
+      path: Configuration/Info.plist
+      properties:
+        CFBundleDisplayName: Bot Controller
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSBluetoothAlwaysUsageDescription: Bot Controller uses Bluetooth to find nearby SwitchBot Bots and send the commands you request.
+        UIBackgroundModes: [bluetooth-central]
+        BotControllerAppGroup: "$(BOT_APP_GROUP)"
+    entitlements:
+      path: Configuration/BotController.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(BOT_APP_GROUP)"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller
+        BOT_APP_GROUP: group.com.example.botcontroller
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+  BotControllerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [BotControllerTests]
+    dependencies:
+      - target: BotController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller.tests
+        GENERATE_INFOPLIST_FILE: YES
+  BotControllerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [BotControllerUITests]
+    dependencies:
+      - target: BotController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  BotController:
+    build:
+      targets:
+        BotController: all
+    test:
+      targets:
+        - BotControllerTests
+        - BotControllerUITests

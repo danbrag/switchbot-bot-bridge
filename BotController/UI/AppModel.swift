@@ -1,0 +1,151 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class AppModel {
+    struct Work {
+        let device: UUID?
+        let label: String
+    }
+
+    private let store: DeviceStore?
+    private let coordinator: CommandCoordinator?
+    private let discovery: any BotDiscovery
+    private var scanTimer: Task<Void, Never>?
+    private var operation: Task<Void, Never>?
+
+    let simulated: Bool
+    private(set) var devices: [DeviceRecord] = []
+    private(set) var nearby: [NearbyBot] = []
+    private(set) var radio: RadioState = .inactive
+    private(set) var scanning = false
+    private(set) var didScan = false
+    private(set) var work: Work?
+    private(set) var storageIssue: String?
+    var errorMessage: String?
+
+    init(store: DeviceStore?, coordinator: CommandCoordinator?, discovery: any BotDiscovery,
+         simulated: Bool = false, storageIssue: String? = nil) {
+        self.store = store
+        self.coordinator = coordinator
+        self.discovery = discovery
+        self.simulated = simulated
+        self.storageIssue = storageIssue
+
+        discovery.onState = { [weak self] state in
+            guard let self else { return }
+            self.radio = state
+            if state != .ready && state != .starting { self.stopScan() }
+        }
+        discovery.onBot = { [weak self] bot in
+            guard let self else { return }
+            if let index = self.nearby.firstIndex(where: { $0.id == bot.id }) {
+                // Avoid reshuffling rows while choosing a nearby Bot.
+                if self.nearby[index] != bot { self.nearby[index] = bot }
+            } else {
+                self.nearby.append(bot)
+            }
+        }
+        refresh()
+        if !devices.isEmpty { discovery.enable() }
+    }
+
+    func refresh() {
+        guard let store else { return }
+        do {
+            try store.recoverIfIdle()
+            devices = try store.devices()
+            storageIssue = nil
+        } catch {
+            storageIssue = error.localizedDescription
+        }
+    }
+
+    func scan() {
+        guard work == nil else { return }
+        stopScan()
+        nearby = []
+        scanning = true
+        didScan = true
+        discovery.startScan()
+        guard scanning else { return }
+        scanTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            self?.stopScan()
+        }
+    }
+
+    func stopScan() {
+        scanTimer?.cancel()
+        scanTimer = nil
+        scanning = false
+        discovery.stopScan()
+    }
+
+    func save(_ bot: NearbyBot, labels: DeviceLabels?, replacing id: UUID?, onSuccess: @escaping () -> Void) {
+        guard let coordinator, work == nil else { return }
+        stopScan()
+        work = Work(device: id, label: "Verifying Bot…")
+        operation = Task {
+            defer { finishWork() }
+            do {
+                try await coordinator.save(bot, labels: labels, replacing: id)
+                onSuccess()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func send(_ action: BotAction, device: UUID) {
+        guard let coordinator, work == nil else { return }
+        stopScan()
+        work = Work(device: device, label: action == .info ? "Reading Bot info…" : "Sending \(action.title)…")
+        operation = Task {
+            defer { finishWork() }
+            do {
+                let result = try await coordinator.send(action, to: device, source: simulated ? .simulation : .app)
+                if action == .info && result.outcome != .acknowledged {
+                    errorMessage = "\(result.outcome.title). \(result.message ?? "")"
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelOperation() { operation?.cancel() }
+
+    private func finishWork() {
+        work = nil
+        operation = nil
+        refresh()
+    }
+
+    func rename(_ id: UUID, labels: DeviceLabels) -> Bool {
+        change { try $0.rename(id, labels: labels) }
+    }
+
+    func remove(_ id: UUID) -> Bool {
+        change { try $0.remove(id) }
+    }
+
+    private func change(_ update: (DeviceStore) throws -> Void) -> Bool {
+        guard let store else { return false }
+        do {
+            try update(store)
+            refresh()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func canSend(_ device: DeviceRecord) -> Bool {
+        work == nil && storageIssue == nil && !devices.contains(where: { $0.latestAttempt?.isPending == true })
+            && !device.requiresAuthentication
+            && device.latestAttempt?.isPending != true && radio == .ready
+    }
+}

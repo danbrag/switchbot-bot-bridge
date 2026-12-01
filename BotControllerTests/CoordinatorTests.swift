@@ -1,0 +1,223 @@
+import Foundation
+import XCTest
+@testable import BotController
+
+final class CoordinatorTests: XCTestCase {
+    @MainActor
+    func testDiscoveryVerificationDoesNotWriteAndRelinkPreservesPersistentID() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let candidate = fixture.mock.candidates[1]
+        try await fixture.coordinator.save(candidate, labels: nil, replacing: fixture.id)
+        let saved = try fixture.record()
+        XCTAssertEqual(saved.id, fixture.id)
+        XCTAssertEqual(saved.peripheralID, candidate.id)
+        XCTAssertEqual(saved.labels.name, "Test Bot")
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+        XCTAssertNil(saved.latestAttempt)
+    }
+
+    @MainActor
+    func testPersistenceAndPressAndInfoPreserveLastAcknowledgment() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let on = try await fixture.send(.on)
+        XCTAssertEqual(on.outcome, .acknowledged)
+        XCTAssertEqual(on.rawReply, MockBluetooth.onPacket)
+        XCTAssertEqual(on.status, 0x01)
+        XCTAssertEqual(on.timing?.connectionMS, 250)
+        XCTAssertEqual(on.timing?.acknowledgmentMS, 62)
+
+        let lastOn = try XCTUnwrap(fixture.record().lastAcknowledged)
+        let press = try await fixture.send(.press)
+        let info = try await fixture.send(.info)
+        XCTAssertEqual(press.outcome, .acknowledged)
+        XCTAssertEqual(info.outcome, .acknowledged)
+        let reopened = try fixture.record()
+        XCTAssertEqual(reopened.lastAcknowledged, lastOn)
+        XCTAssertEqual(reopened.latestPhysicalUncertainty, press)
+        XCTAssertEqual(reopened.history.map(\.action), [.info, .press, .on])
+        XCTAssertEqual(reopened.lastInfo?.info.firmware, "6.6")
+
+        _ = try await fixture.send(.off)
+        XCTAssertEqual(try fixture.record().lastAcknowledged?.direction, .off)
+        XCTAssertNil(try fixture.record().latestPhysicalUncertainty)
+    }
+
+    @MainActor
+    func testTimeoutBeforeAndAfterWriteAndNoAutomaticRetry() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        _ = try await fixture.send(.on)
+        let before = try fixture.record().lastAcknowledged
+        fixture.mock.scenario = .beforeWriteTimeout
+        let notSent = try await fixture.send(.off)
+        XCTAssertEqual(notSent.outcome, .notSent)
+        XCTAssertNil(try fixture.record().latestPhysicalUncertainty)
+        fixture.mock.scenario = .afterWriteTimeout
+        let ambiguous = try await fixture.send(.off)
+        XCTAssertEqual(ambiguous.outcome, .unknown)
+        XCTAssertEqual(try fixture.record().latestPhysicalUncertainty, ambiguous)
+        fixture.mock.scenario = .normal
+        _ = try await fixture.send(.info)
+        XCTAssertEqual(try fixture.record().latestPhysicalUncertainty, ambiguous)
+        XCTAssertEqual(try fixture.record().lastAcknowledged, before)
+        XCTAssertEqual(fixture.mock.writes, [.on, .off, .info])
+    }
+
+    @MainActor
+    func testMalformedResponseAndDisconnectAfterWriteRemainUnknown() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.mock.scenario = .malformed
+        let malformed = try await fixture.send(.on)
+        XCTAssertEqual(malformed.outcome, .unknown)
+        XCTAssertEqual(malformed.rawReply, Data([0x01, 0x64, 0x42, 0x64]))
+        fixture.mock.scenario = .disconnectAfterWrite
+        let disconnected = try await fixture.send(.off)
+        XCTAssertEqual(disconnected.outcome, .unknown)
+        XCTAssertNil(try fixture.record().lastAcknowledged)
+        XCTAssertEqual(fixture.mock.writes, [.on, .off])
+    }
+
+    @MainActor
+    func testAuthenticationRejectionPreservesAcknowledgmentAndBlocksFurtherWrites() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        _ = try await fixture.send(.on)
+        fixture.mock.scenario = .rejected
+        let rejected = try await fixture.send(.off)
+        XCTAssertEqual(rejected.outcome, .rejected)
+        XCTAssertEqual(rejected.status, 0x09)
+        XCTAssertTrue(rejected.message?.contains("authentication") == true)
+        let blocked = try await fixture.send(.off)
+        XCTAssertEqual(blocked.outcome, .notSent)
+        XCTAssertEqual(try fixture.record().lastAcknowledged?.direction, .on)
+        XCTAssertEqual(fixture.mock.writes, [.on, .off])
+    }
+
+    @MainActor
+    func testCancellationBeforeWriteDoesNotSend() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let task = Task { try await fixture.send(.on) }
+        task.cancel()
+        let result = try await task.value
+        XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+    }
+
+    @MainActor
+    func testCancellationAfterWriteAndConcurrentCoordinators() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.mock.delay = .milliseconds(200)
+        let other = CommandCoordinator(store: DeviceStore(directory: fixture.store.directory), transport: MockBluetooth())
+        let task = Task { try await fixture.send(.on) }
+        await withCheckedContinuation { continuation in
+            fixture.mock.onWrite = { continuation.resume() }
+        }
+        let active = try fixture.record()
+        XCTAssertEqual(active.latestAttempt?.outcome, .possiblySent)
+        try fixture.store.recoverIfIdle()
+        XCTAssertEqual(try fixture.record().latestAttempt?.outcome, .possiblySent)
+        for coordinator in [fixture.coordinator, other] {
+            do {
+                _ = try await coordinator.send(.off, to: fixture.id, source: .shortcut)
+                XCTFail("Concurrent command was accepted")
+            } catch StoreError.busy {
+                // The second instance must hit the same filesystem lease.
+            }
+        }
+        task.cancel()
+        let result = try await task.value
+        XCTAssertEqual(result.outcome, .unknown)
+        XCTAssertEqual(fixture.mock.writes, [.on])
+    }
+
+    @MainActor
+    func testForegroundAccessMustStillBeValidImmediatelyBeforeWrite() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        var checks = 0
+        let result = try await fixture.coordinator.send(.on, to: fixture.id, source: .shortcut) {
+            checks += 1
+            if checks == 2 { throw TransportFault.openApp }
+        }
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(result.outcome, .notSent)
+        XCTAssertTrue(fixture.mock.writes.isEmpty)
+    }
+
+    @MainActor
+    func testCrashRecoveryDistinguishesPreparingFromPossiblySent() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        _ = try await fixture.send(.on)
+        let original = try fixture.record().lastAcknowledged
+        let (_, preparing) = try fixture.store.begin(fixture.id, action: .off, source: .simulation)
+        let reopened = DeviceStore(directory: fixture.store.directory)
+        try reopened.recoverIfIdle()
+        XCTAssertEqual(try fixture.record().latestAttempt?.id, preparing.id)
+        XCTAssertEqual(try fixture.record().latestAttempt?.outcome, .notSent)
+
+        let (_, possible) = try fixture.store.begin(fixture.id, action: .off, source: .simulation)
+        try fixture.store.markPossibleWrite(fixture.id, attemptID: possible.id)
+        try reopened.recoverIfIdle()
+        try reopened.recoverIfIdle()
+        let restored = try fixture.record()
+        XCTAssertEqual(restored.lastAcknowledged, original)
+        XCTAssertEqual(restored.latestPhysicalUncertainty?.id, possible.id)
+        XCTAssertEqual(restored.latestAttempt?.outcome, .unknown)
+        XCTAssertEqual(restored.history.filter { $0.id == possible.id }.count, 1)
+    }
+
+    @MainActor
+    func testHistoryBoundAndPerDeviceIndependence() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.store.add(peripheralID: UUID(), labels: DeviceLabels(name: "Second Bot"), protected: false)
+        _ = try await fixture.send(.off)
+        for _ in 0..<41 { _ = try await fixture.send(.info) }
+        let device = try fixture.record()
+        XCTAssertEqual(device.lastAcknowledged?.direction, .off)
+        XCTAssertEqual(device.history.count, 40)
+        XCTAssertTrue(device.history.allSatisfy { $0.action == .info })
+        let second = try XCTUnwrap(fixture.store.devices().first { $0.id != device.id })
+        XCTAssertNil(second.lastAcknowledged)
+        XCTAssertTrue(second.history.isEmpty)
+        try fixture.store.rename(second.id, labels: DeviceLabels(name: "Renamed", room: "Office"))
+        XCTAssertEqual(try fixture.store.devices().last?.labels.name, "Renamed")
+        try fixture.store.remove(second.id)
+        XCTAssertEqual(try fixture.store.devices().map(\.id), [fixture.id])
+    }
+}
+
+@MainActor
+private struct Fixture {
+    let store: DeviceStore
+    let mock: MockBluetooth
+    let coordinator: CommandCoordinator
+    let id: UUID
+
+    init() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store = DeviceStore(directory: directory)
+        mock = MockBluetooth()
+        mock.delay = .zero
+        coordinator = CommandCoordinator(store: store, transport: mock)
+        try store.add(peripheralID: mock.candidates[0].id, labels: DeviceLabels(name: "Test Bot"), protected: false)
+        id = try XCTUnwrap(store.devices().first?.id)
+    }
+
+    func send(_ action: BotAction) async throws -> CommandAttempt {
+        try await coordinator.send(action, to: id, source: .simulation)
+    }
+
+    func record() throws -> DeviceRecord {
+        try XCTUnwrap(DeviceStore(directory: store.directory).devices().first { $0.id == id })
+    }
+
+    func cleanUp() { try? FileManager.default.removeItem(at: store.directory) }
+}

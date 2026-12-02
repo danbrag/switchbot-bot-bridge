@@ -132,7 +132,7 @@ class CoordinationTests(unittest.TestCase):
         status, report = self.request("manual", report_id, direction="off")
         self.assertEqual(status, 200)
         self.assertEqual(report["manual_state"], {"id": report_id, "direction": "off", "recorded_ms": self.now})
-        self.assertEqual(self.request("status", None)[1], report)
+        self.assertEqual(self.request("status", None)[1]["manual_state"], report["manual_state"])
         self.assertEqual(self.request("manual", report_id, direction="off")[1], report)
         self.assertEqual(self.request("manual", report_id, direction="on")[0], 400)
         self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
@@ -159,6 +159,89 @@ class CoordinationTests(unittest.TestCase):
         db.close()
         self.app = create_app(legacy, self.key, lambda: self.now)
         self.assertIsNone(self.request("status", None)[1]["manual_state"])
+        self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
+
+    def claim_and_finish(self, direction, **kwargs):
+        request_id = str(uuid4())
+        self.assertEqual(self.request("claim", request_id)[0], 200)
+        return request_id, self.request("finish", request_id, possible_write=True, direction=direction, **kwargs)[0]
+
+    def test_fresh_bot_status_contract(self):
+        self.assertEqual(self.request("status", None)[1],
+                         {"manual_state": None, "last_confirmed": None, "bridge_seen_ms": None})
+
+    def test_finish_direction_is_stored_and_returned(self):
+        request_id, status = self.claim_and_finish("off")
+        self.assertEqual(status, 204)
+        self.assertEqual(self.request("status", None)[1]["last_confirmed"],
+                         {"direction": "off", "recorded_ms": self.now, "request_id": request_id})
+        self.assertIsNone(self.request("status", None, bot=str(uuid4()))[1]["last_confirmed"])
+
+    def test_finish_direction_validation(self):
+        request_id = str(uuid4())
+        self.request("claim", request_id)
+        self.assertEqual(self.request("finish", request_id, possible_write=False, direction="on")[0], 400)
+        self.assertEqual(self.request("finish", request_id, possible_write=True, direction="up")[0], 400)
+        self.assertEqual(self.request("finish", request_id, possible_write=True, direction=None)[0], 400)
+        self.assertEqual(self.request("finish", request_id, possible_write=True, direction="on", extra=1)[0], 400)
+        self.assertIsNone(self.request("status", None)[1]["last_confirmed"])
+        # The lease is still held, and a plain finish still works for old clients.
+        self.assertEqual(self.request("finish", request_id, possible_write=True)[0], 204)
+        self.assertIsNone(self.request("status", None)[1]["last_confirmed"])
+
+    def test_repeated_finish_does_not_overwrite_a_newer_confirmation(self):
+        first, _ = self.claim_and_finish("on")
+        self.now += 1000
+        second, _ = self.claim_and_finish("off")
+        self.now += 1000
+        self.assertEqual(self.request("finish", first, possible_write=True, direction="on")[0], 409)
+        self.assertEqual(self.request("finish", second, possible_write=True, direction="on")[0], 204)
+        self.assertEqual(self.request("status", None)[1]["last_confirmed"],
+                         {"direction": "off", "recorded_ms": self.now - 1000, "request_id": second})
+
+    def test_manual_report_keeps_last_confirmed(self):
+        request_id, _ = self.claim_and_finish("on")
+        self.now += 1000
+        self.request("manual", str(uuid4()), direction="off")
+        status = self.request("status", None)[1]
+        self.assertEqual(status["last_confirmed"]["request_id"], request_id)
+        self.assertEqual(status["manual_state"]["direction"], "off")
+
+    def test_presence_sets_bridge_seen_and_requires_auth(self):
+        self.assertEqual(self.request("presence", None, token="wrong")[0], 401)
+        self.assertIsNone(self.request("status", None)[1]["bridge_seen_ms"])
+        self.assertEqual(self.request("presence", None), (204, None))
+        self.assertEqual(self.request("status", None)[1]["bridge_seen_ms"], self.now)
+        self.now += 60_000
+        self.assertEqual(self.request("presence", None)[0], 204)
+        self.assertEqual(self.request("status", None)[1]["bridge_seen_ms"], self.now)
+        self.assertIsNone(self.request("status", None, bot=str(uuid4()))[1]["bridge_seen_ms"])
+        self.assertEqual(self.request("presence", None, extra=1)[0], 400)
+
+    def test_database_from_0_4_0_upgrades_in_place(self):
+        legacy = Path(self.tmp.name) / "v040.sqlite"
+        report_id = str(uuid4())
+        db = sqlite3.connect(legacy)
+        with db:
+            db.execute("""
+                CREATE TABLE bots (bot_id TEXT PRIMARY KEY, last_possible_ms INTEGER,
+                    request_id TEXT, lease_until_ms INTEGER, finished_id TEXT)
+            """)
+            db.execute("""
+                CREATE TABLE login_attempts (id INTEGER PRIMARY KEY CHECK(id = 1), failures INTEGER NOT NULL,
+                    window_start_ms INTEGER NOT NULL, locked_until_ms INTEGER)
+            """)
+            db.execute("""
+                CREATE TABLE manual_states (bot_id TEXT PRIMARY KEY, report_id TEXT NOT NULL,
+                    direction TEXT NOT NULL CHECK(direction IN ('on', 'off')), recorded_ms INTEGER NOT NULL)
+            """)
+            db.execute("INSERT INTO bots (bot_id, last_possible_ms) VALUES (?, ?)", (self.bot, self.now))
+            db.execute("INSERT INTO manual_states VALUES (?, ?, 'on', ?)", (self.bot, report_id, self.now))
+        db.close()
+        self.app = create_app(legacy, self.key, lambda: self.now)
+        self.assertEqual(self.request("status", None)[1], {
+            "manual_state": {"id": report_id, "direction": "on", "recorded_ms": self.now},
+            "last_confirmed": None, "bridge_seen_ms": None})
         self.assertTrue(self.request("claim", str(uuid4()))[1]["recent_activity"])
 
     def test_access_and_payload_contract(self):

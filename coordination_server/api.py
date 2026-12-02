@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 LEASE_MS = 90_000
 IDLE_MS = 45_000
-ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status)")
+ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status|presence)")
 SETUP_ROUTE = re.compile(r"/v1/bots/(create|setup-check)")
 LOGIN_ROUTE = "/v1/bots/login"
 LOGIN_FAILURES = 5
@@ -119,6 +119,20 @@ class Reservations:
                     recorded_ms INTEGER NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS confirmations (
+                    bot_id TEXT PRIMARY KEY,
+                    direction TEXT NOT NULL CHECK(direction IN ('on', 'off')),
+                    recorded_ms INTEGER NOT NULL,
+                    request_id TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS presence (
+                    bot_id TEXT PRIMARY KEY,
+                    seen_ms INTEGER NOT NULL
+                )
+            """)
 
     def connect(self):
         connection = sqlite3.connect(self.db_path, timeout=2)
@@ -153,7 +167,7 @@ class Reservations:
                 "recent_activity": last is not None and now - last <= IDLE_MS,
             }
 
-    def finish(self, bot_id, request_id, possible_write):
+    def finish(self, bot_id, request_id, possible_write, direction=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock_ms()
@@ -169,7 +183,20 @@ class Reservations:
                 UPDATE bots SET last_possible_ms = ?, request_id = NULL, lease_until_ms = NULL, finished_id = ?
                 WHERE bot_id = ?
             """, (last, request_id, bot_id))
+            if direction is not None:
+                db.execute("""
+                    INSERT INTO confirmations (bot_id, direction, recorded_ms, request_id) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(bot_id) DO UPDATE SET direction = excluded.direction,
+                        recorded_ms = excluded.recorded_ms, request_id = excluded.request_id
+                """, (bot_id, direction, now, request_id))
 
+    def record_presence(self, bot_id):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                INSERT INTO presence (bot_id, seen_ms) VALUES (?, ?)
+                ON CONFLICT(bot_id) DO UPDATE SET seen_ms = excluded.seen_ms
+            """, (bot_id, self.clock_ms()))
 
     def login(self, check):
         """Runs one password check under a server-wide limit on failed attempts."""
@@ -203,7 +230,15 @@ class Reservations:
 
     def manual_status(self, bot_id):
         with closing(self.connect()) as db:
-            return {"manual_state": self.manual_value(db, bot_id)}
+            confirmed = db.execute("""
+                SELECT direction, recorded_ms, request_id FROM confirmations WHERE bot_id = ?
+            """, (bot_id,)).fetchone()
+            seen = db.execute("SELECT seen_ms FROM presence WHERE bot_id = ?", (bot_id,)).fetchone()
+            return {
+                "manual_state": self.manual_value(db, bot_id),
+                "last_confirmed": dict(confirmed) if confirmed is not None else None,
+                "bridge_seen_ms": seen["seen_ms"] if seen is not None else None,
+            }
 
     def record_manual(self, bot_id, report_id, direction):
         with closing(self.connect()) as db, db:
@@ -313,9 +348,11 @@ def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=N
                 raise APIError(HTTPStatus.UNAUTHORIZED, "unauthorized")
 
             body = read_body(environ)
-            if operation == "verify":
+            if operation in ("verify", "presence"):
                 if body:
                     raise ValueError("Unexpected field")
+                if operation == "presence":
+                    reservations.record_presence(bot_id)
                 return respond(start_response, HTTPStatus.NO_CONTENT)
             if operation == "status":
                 if body:
@@ -333,9 +370,13 @@ def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=N
                     raise ValueError("Unexpected field")
                 return respond(start_response, HTTPStatus.OK, reservations.claim(bot_id, request_id))
 
-            if set(body) != {"request_id", "possible_write"} or type(body["possible_write"]) is not bool:
+            if not {"request_id", "possible_write"} <= set(body) <= {"request_id", "possible_write", "direction"} \
+                    or type(body["possible_write"]) is not bool:
                 raise ValueError("Expected a Boolean possible_write")
-            reservations.finish(bot_id, request_id, body["possible_write"])
+            direction = body.get("direction")
+            if "direction" in body and (not body["possible_write"] or direction not in ("on", "off")):
+                raise ValueError("Expected ON or OFF with a possible write")
+            reservations.finish(bot_id, request_id, body["possible_write"], direction)
             return respond(start_response, HTTPStatus.NO_CONTENT)
         except ValueError:
             return respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})

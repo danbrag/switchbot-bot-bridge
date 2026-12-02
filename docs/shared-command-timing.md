@@ -2,20 +2,22 @@
 
 Use this option when multiple iPhones control the same physical SwitchBot. Each phone still connects directly by Bluetooth. The optional server coordinates one request at a time per Bot and shares the activity needed for the 45-second wake decision. History, acknowledgments, Bot names, room names, and Bluetooth identifiers stay on each phone.
 
-## Enroll each physical Bot
+## Share each physical Bot
 
-Each physical Bot needs one shared record. Every iPhone that controls the Bot links to that same record. Pair the Bot by Bluetooth on each phone as usual, then open **History & details → Shared command timing**.
+Each physical Bot needs one shared record. Every iPhone that controls the Bot links to that same record. Pair the Bot by Bluetooth on each phone as usual.
 
-**Create the record from the app (recommended).** Requires `BOT_ENROLLMENT_KEY` on the server, plus `BOT_SERVER_PASSWORD_HASH` for password sign-in, see below.
+**Start sharing from the app (recommended).** Requires `BOT_ENROLLMENT_KEY` on the server, plus `BOT_SERVER_PASSWORD_HASH` for password sign-in, see below.
 
-1. Once per iPhone, under **New shared Bot**, enter the server address and the server password, then tap **Add server**. The phone keeps the resulting setup token in the Keychain, not the password. Alternatively, open **Use a setup code instead** and paste a code from `setup-code`.
-2. On one iPhone, open the Bot and tap **Create shared record**. The app links the Bot and shows **Share enrollment code**.
-3. Send that code privately to the other iPhone, for example with AirDrop. There, open the same physical Bot and paste it under **Join an existing shared Bot**, then tap **Save**.
-4. Repeat steps 2 and 3 for each additional Bot. Don't create a second record for a Bot that already has one.
+1. Once per iPhone, open **Settings** (gear on the home screen) → **Connect to sharing server**, enter the server address and password, and tap **Connect**. A green **Connected** screen confirms it. The phone keeps a setup token in the Keychain, not the password. Alternatively, open **Use a setup code instead** and paste a code from `setup-code`.
+2. On one iPhone, open the Bot's **Details → Shared with other iPhones → Start sharing this Bot**. A **Sharing started** screen offers **Send sharing code**.
+3. Send that code privately to the other iPhone, for example with AirDrop. There, open the same physical Bot's **Details → Shared with other iPhones**, paste it under **Join from another iPhone** (or tap the paste button), and tap **Join**. A **Joined** screen confirms it.
+4. Repeat steps 2 and 3 for each additional Bot. Don't start sharing a Bot that already has a record; join it instead.
 
-**Create the record from the server instead.** Run `issue` once per Bot (see below) and paste the code on each iPhone under **Join an existing shared Bot**.
+Shared Bots show a **Shared** badge on their home card.
 
-Codes carry access tokens, so send them privately. A phone that is already linked can always re-share a Bot's code with **Share enrollment code**. Both phones keep their own Bluetooth identifiers and wake preferences.
+**Create the record from the server instead.** Run `issue` once per Bot (see below) and paste the code on each iPhone under **Join from another iPhone**.
+
+Codes carry access tokens, so send them privately. A phone that is already linked can re-share a Bot's code from the same Sharing screen. Both phones keep their own Bluetooth identifiers and wake preferences.
 
 ## Run the Docker image on a VPS
 
@@ -104,9 +106,9 @@ printf 'BOT_ENROLLMENT_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
 
 ## Manual state
 
-After touching the thermostat manually, open **History & details → Record manual state** and choose the state you observed. The app records the time of your entry. For a shared Bot it submits the report to the VPS before saving it locally and resets the shared wake timer. Other participating phones can read the report when opening Bot details, by selecting **Refresh shared manual state**, or through **Get Last Command**. For an unenrolled Bot, the report updates only this iPhone’s timer.
+After someone changes the thermostat by hand, tap **Set state** on the Bot's home card (or **Details → Set state manually**) and choose **It's ON** or **It's OFF**. The app records the time of your entry and confirms with a toast. For a shared Bot it submits the report to the VPS before saving it locally and resets the shared wake timer. Other participating phones read the report when opening Bot details, through **Refresh from other iPhones**, or through **Get Last Command**. For an unshared Bot, the report updates only this iPhone's timer.
 
-The card labels a newer manual report **Last recorded state**. The last real Bot acknowledgment stays in history. A manual report sends zero BLE commands. If the server rejects it or the request fails, the app keeps the previous record. **Refresh shared manual state** recovers a report the server received when its reply was lost. Motor actions from other apps and touches you have yet to record remain outside the timer.
+The card's **Last known state** shows the newest of the last Bot confirmation and the last manual entry, with its source ("Bot confirmed" or "Set manually"). The last real Bot acknowledgment stays in history and in Details. A manual report sends zero BLE commands. If the server rejects it or the request fails, the app keeps the previous record. **Refresh from other iPhones** recovers a report the server received when its reply was lost. Motor actions from other apps and touches you have yet to record remain outside the timer.
 
 ## Behavior and failure handling
 

@@ -14,6 +14,11 @@ final class AppModel {
     private let discovery: any BotDiscovery
     private var scanTimer: Task<Void, Never>?
     private var operation: Task<Void, Never>?
+    private var toastTimer: Task<Void, Never>?
+    private let sharing: any SharedTimingService
+    /// False in simulation: setup and Bot tokens stay in memory instead of the Keychain.
+    private let persistSetup: Bool
+    private var memoryTokens: [UUID: String] = [:]
 
     let simulated: Bool
     private(set) var devices: [DeviceRecord] = []
@@ -26,15 +31,20 @@ final class AppModel {
     /// Lets this iPhone create shared Bot records. Saved in the Keychain, never in device records.
     private(set) var serverSetup: ServerSetup?
     var errorMessage: String?
+    /// A short confirmation shown over the home screen after an action finishes.
+    private(set) var toast: String?
 
     init(store: DeviceStore?, coordinator: CommandCoordinator?, discovery: any BotDiscovery,
-         simulated: Bool = false, storageIssue: String? = nil) {
+         simulated: Bool = false, storageIssue: String? = nil,
+         sharing: any SharedTimingService = SharedBotAPI(), persistSetup: Bool = true) {
+        self.sharing = sharing
+        self.persistSetup = persistSetup
         self.store = store
         self.coordinator = coordinator
         self.discovery = discovery
         self.simulated = simulated
         self.storageIssue = storageIssue
-        serverSetup = simulated ? nil : ServerSetup.saved()
+        serverSetup = persistSetup ? ServerSetup.saved() : nil
 
         discovery.onState = { [weak self] state in
             guard let self else { return }
@@ -127,6 +137,15 @@ final class AppModel {
 
     func cancelOperation() { operation?.cancel() }
 
+    func confirm(_ message: String) {
+        toast = message
+        toastTimer?.cancel()
+        toastTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+            self?.toast = nil
+        }
+    }
+
     private func finishWork() {
         work = nil
         operation = nil
@@ -153,27 +172,41 @@ final class AppModel {
     }
 
     func enrollmentCode(for settings: SharedBotSettings) throws -> String {
-        let token = try SharedBotCredentials.read(settings.credentialID)
+        let token = try readToken(settings.credentialID)
         return try BotEnrollment(server: settings.server.absoluteString, id: settings.sharedID, token: token).code()
     }
 
+    private func readToken(_ id: UUID) throws -> String {
+        if persistSetup { return try SharedBotCredentials.read(id) }
+        guard let token = memoryTokens[id] else { throw SharedBotError.keychain }
+        return token
+    }
+
+    private func saveToken(_ token: String, for id: UUID) throws {
+        if persistSetup { try SharedBotCredentials.save(token, for: id) } else { memoryTokens[id] = token }
+    }
+
+    private func deleteToken(_ id: UUID) {
+        if persistSetup { SharedBotCredentials.delete(id) } else { memoryTokens[id] = nil }
+    }
+
     func enableSharedTiming(_ id: UUID, server: String, sharedID: String, token: String) async throws {
-        guard !simulated, let store else { throw StoreError.unavailable }
+        guard let store else { throw StoreError.unavailable }
         let address = try SharedBotSettings.serverURL(server)
         guard let idOnServer = UUID(uuidString: sharedID.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw SharedBotError.invalidID
         }
         let settings = SharedBotSettings(server: address, sharedID: idOnServer, credentialID: UUID())
         let accessToken = try SharedBotSettings.accessToken(token)
-        try await SharedBotAPI().verify(settings, token: accessToken)
+        try await sharing.verify(settings, token: accessToken)
         try Task.checkCancellation()
-        try SharedBotCredentials.save(accessToken, for: settings.credentialID)
+        try saveToken(accessToken, for: settings.credentialID)
         do {
             if let previous = try store.configureSharedBot(id, settings: settings) {
-                SharedBotCredentials.delete(previous.credentialID)
+                deleteToken(previous.credentialID)
             }
         } catch {
-            SharedBotCredentials.delete(settings.credentialID)
+            deleteToken(settings.credentialID)
             throw error
         }
         try? await coordinator?.refreshManualState(for: id)
@@ -181,32 +214,30 @@ final class AppModel {
     }
 
     func saveServerSetup(_ code: String) async throws {
-        guard !simulated else { throw StoreError.unavailable }
         let setup = try ServerSetup.decode(code)
-        try await SharedBotAPI().checkSetup(setup)
+        try await sharing.checkSetup(setup)
         try Task.checkCancellation()
-        try setup.save()
+        if persistSetup { try setup.save() }
         serverSetup = setup
     }
 
     func signIn(server: String, password: String) async throws {
-        guard !simulated else { throw StoreError.unavailable }
         let address = try SharedBotSettings.serverURL(server)
-        let setup = try await SharedBotAPI().signIn(server: address, password: password)
+        let setup = try await sharing.signIn(server: address, password: password)
         try Task.checkCancellation()
-        try setup.save()
+        if persistSetup { try setup.save() }
         serverSetup = setup
     }
 
     func removeServerSetup() {
-        ServerSetup.remove()
+        if persistSetup { ServerSetup.remove() }
         serverSetup = nil
     }
 
     /// Creates a shared record for this Bot and links it. Returns the code to send to the other iPhone.
     func createSharedRecord(for id: UUID) async throws -> String {
-        guard !simulated, let serverSetup else { throw SharedBotError.invalidSetup }
-        let enrollment = try await SharedBotAPI().createSharedBot(serverSetup)
+        guard let serverSetup else { throw SharedBotError.invalidSetup }
+        let enrollment = try await sharing.createSharedBot(serverSetup)
         try await enableSharedTiming(id, server: enrollment.server, sharedID: enrollment.id.uuidString,
                                      token: enrollment.token)
         return try enrollment.code()
@@ -215,7 +246,7 @@ final class AppModel {
     func disableSharedTiming(_ id: UUID) throws {
         guard let store else { throw StoreError.unavailable }
         if let previous = try store.configureSharedBot(id, settings: nil) {
-            SharedBotCredentials.delete(previous.credentialID)
+            deleteToken(previous.credentialID)
         }
         refresh()
     }

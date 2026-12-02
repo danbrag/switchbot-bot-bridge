@@ -123,20 +123,20 @@ enum SharedBotError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidEnrollment: "Enter a complete Bot Controller enrollment code."
+        case .invalidEnrollment: "Enter a complete sharing code."
         case .invalidSetup: "Enter a complete server setup code. It starts with bot-controller-server-v1."
         case .setupRejected: "The server rejected this setup code, or in-app Bot creation is turned off on the server."
         case .wrongPassword: "That server password isn’t correct."
         case .signInLocked: "Too many wrong passwords. The server paused sign-in for 15 minutes."
         case .passwordSignInOff: "Password sign-in is turned off on this server. Use a setup code instead."
-        case .invalidServer: "Enter an HTTPS address for the coordination server."
+        case .invalidServer: "Enter an HTTPS address for the sharing server."
         case .invalidID: "Enter the shared Bot ID issued for this physical Bot."
         case .invalidToken: "Enter the 64-character access token issued for this shared Bot."
-        case .keychain: "The saved access token is unavailable. Check Shared command timing in Bot details."
+        case .keychain: "The saved access token is unavailable. Check Sharing in Bot details."
         case .rejected: "The coordination server rejected the access token for this shared Bot."
         case .busy: "Another phone may be using this Bot. Wait for its request to finish."
         case .expired: "The shared command reservation expired before the Bluetooth write."
-        case .unavailable: "The shared timing server is unavailable. Check Shared command timing in Bot details."
+        case .unavailable: "The shared timing server is unavailable. Check Sharing in Bot details."
         }
     }
 }
@@ -201,7 +201,15 @@ protocol SharedBotStateManaging: Sendable {
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState
 }
 
-struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging {
+/// Server-level operations used when connecting this iPhone and sharing a Bot.
+protocol SharedTimingService: Sendable {
+    func signIn(server: URL, password: String) async throws -> ServerSetup
+    func checkSetup(_ setup: ServerSetup) async throws
+    func createSharedBot(_ setup: ServerSetup) async throws -> BotEnrollment
+    func verify(_ settings: SharedBotSettings, token: String) async throws
+}
+
+struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTimingService {
     struct ClaimResponse: Decodable {
         let leaseMilliseconds: Int
         let recentActivity: Bool

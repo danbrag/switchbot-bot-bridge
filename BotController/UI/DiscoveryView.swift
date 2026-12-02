@@ -238,8 +238,10 @@ struct ThermostatWakeSection: View {
                     .frame(minHeight: 44)
                 }
             }
+        } header: {
+            Text("Thermostat wake")
         } footer: {
-            Text("After more than 45 seconds without a recorded Bot action, ON and OFF send the wake command before continuing. Timing includes other phones when shared timing is enabled. Choose a command you’ve tested on this Bot. An extra tap can act on a thermostat that is already awake.")
+            Text("When the Bot has been idle for 45 seconds, ON and OFF send a wake tap first. With Sharing on, other iPhones count too. Use a tap you’ve tested on this Bot — an extra tap can change a thermostat that’s already awake.")
         }
     }
 

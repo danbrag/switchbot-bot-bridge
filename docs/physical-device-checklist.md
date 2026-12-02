@@ -15,7 +15,7 @@ For additional runs, record the iPhone model, iOS version, app build, Bot model 
 | ON | Send exactly once. Observe the number of mechanical taps and note the acknowledgment separately. The supplied custom ON sequence is two taps. | PASS for the stored ON motion. Dan confirmed the custom motion on iPhone and the history recorded acknowledgment. |
 | OFF | Send exactly once. Directly observe whether the configured single tap occurs. Check that ON remains the acknowledged command until the OFF reply is accepted. | PASS. Dan explicitly observed one tap, and the history recorded OFF. |
 | PRESS | If safe, send from Details. Check whether the selected Bot moves and whether the app retains its last ON/OFF while showing that physical state may have changed. A mode-specific rejection is a valid observation. | PASS for the diagnostic check. Dan saw two taps on the tested customized Bot. The iPhone recorded rejection `0x05` and retained the last acknowledged OFF. PRESS is unsuitable as this Bot’s single-tap wake action. |
-| Wake after idle | For a Bot with a verified single-tap command, enable the setting in **History & details**. Observe ON/OFF once within 45 seconds of a write and once after more than 45 seconds. Confirm one wake tap followed by the requested sequence only after idle. Inspect two independent acknowledgments in history. Turn the setting off and confirm direct actions. | RECHECK. On the tested Bot, wake using OFF received `0x01`. A one-second wait produced an ON busy reply (`0x03`). With the four-second setting, Dan observed the expected motion and both wake and ON received `0x01`. Physical threshold and OFF sequence coverage remain open. |
+| Wake after idle | For a Bot with a verified single-tap command, enable the setting in the Bot's **Details**. Observe ON/OFF once within 45 seconds of a write and once after more than 45 seconds. Confirm one wake tap followed by the requested sequence only after idle. Inspect two independent acknowledgments in history. Turn the setting off and confirm direct actions. | RECHECK. On the tested Bot, wake using OFF received `0x01`. A one-second wait produced an ON busy reply (`0x03`). With the four-second setting, Dan observed the expected motion and both wake and ON received `0x01`. Physical threshold and OFF sequence coverage remain open. |
 | Persistence | Force-close after a known completed command, relaunch, and compare direction, timestamp, history, and snapshot. Rename and reconnect the same physical Bot. Check that its saved Shortcut choice continues to resolve. | RECHECK. Dan confirmed OFF persisted after force-close and relaunch. Physical rename, reconnect, and Shortcut resolution remain open. |
 | No write when unreachable | Move out of BLE range before tapping. Check **Not sent** and the prior acknowledgment. | OWNER |
 | Unknown after a possible write | With a safe detached setup, interrupt BLE or terminate the process while a write is awaiting acknowledgment, if reproducible. Confirm **Outcome unknown**, preserved previous direction, and no retry. Do not force a claim if timing is too narrow to reproduce. | OWNER |
@@ -41,7 +41,7 @@ Run after the foreground checklist passes. In each lifecycle state use Turn Bot 
 
 ## Record latency
 
-Read timings by expanding the attempt in **History & details**.
+Read timings by expanding the attempt in **Details → Command history**.
 
 | Measurement | Boundary | Historical Mac evidence |
 |---|---|---|

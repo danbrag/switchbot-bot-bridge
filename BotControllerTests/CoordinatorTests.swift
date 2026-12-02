@@ -588,3 +588,15 @@ private actor MockManualState: SharedBotStateManaging {
         return report
     }
 }
+
+final class ToastTests: XCTestCase {
+    @MainActor
+    func testConfirmSetsAndClearsTheToast() async throws {
+        let model = AppModel(store: nil, coordinator: nil, discovery: MockBluetooth(), simulated: true,
+                             persistSetup: false)
+        model.confirm("Saved")
+        XCTAssertEqual(model.toast, "Saved")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertNil(model.toast)
+    }
+}

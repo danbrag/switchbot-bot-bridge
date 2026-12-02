@@ -25,6 +25,7 @@ enum AppServices {
     #if DEBUG
     static func simulatedModel(populated: Bool) -> AppModel {
         let transport = MockBluetooth()
+        let server = MockSharedServer()
         do {
             let root = FileManager.default.temporaryDirectory.appending(path: "BotSimulation-\(UUID())")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -46,11 +47,13 @@ enum AppServices {
                                          timing: CommandTiming(connectionMS: 250, acknowledgmentMS: 62), errorMessage: nil)
                 }
             }
-            return AppModel(store: store, coordinator: CommandCoordinator(store: store, transport: transport),
-                            discovery: transport, simulated: true)
+            return AppModel(store: store,
+                            coordinator: CommandCoordinator(store: store, transport: transport,
+                                                            coordination: server, sharedState: server),
+                            discovery: transport, simulated: true, sharing: server, persistSetup: false)
         } catch {
             return AppModel(store: nil, coordinator: nil, discovery: transport, simulated: true,
-                            storageIssue: error.localizedDescription)
+                            storageIssue: error.localizedDescription, sharing: server, persistSetup: false)
         }
     }
     #endif

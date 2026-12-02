@@ -25,6 +25,10 @@ struct DevicesView: View {
     @Bindable var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDiscovery = false
+    @State private var showSettings = false
+    @State private var manualTarget: SheetID?
+
+    private struct SheetID: Identifiable { let id: UUID }
 
     var body: some View {
         let palette = BotPalette(dark: colorScheme == .dark)
@@ -49,13 +53,8 @@ struct DevicesView: View {
                         DeviceCard(device: device, work: model.work?.device == device.id ? model.work : nil,
                                    enabled: model.canSend(device), palette: palette,
                                    send: { model.send($0, device: device.id) }, cancel: model.cancelOperation,
-                                   dismissWarning: { model.dismissWarning(device.id, attemptID: $0) })
-                    }
-                    if !model.devices.isEmpty {
-                        Text("History comes from this iPhone. Physical state and commands from other devices are unknown.")
-                            .font(.footnote)
-                            .foregroundStyle(palette.secondary)
-                            .padding(.horizontal, 4)
+                                   dismissWarning: { model.dismissWarning(device.id, attemptID: $0) },
+                                   setState: { manualTarget = SheetID(id: device.id) })
                     }
                 }
                 .frame(maxWidth: 680)
@@ -67,6 +66,15 @@ struct DevicesView: View {
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("Devices")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityIdentifier("settingsButton")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showDiscovery = true
@@ -83,6 +91,25 @@ struct DevicesView: View {
             .sheet(isPresented: $showDiscovery) {
                 DiscoveryView(model: model, replacing: nil)
             }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(model: model)
+            }
+            .sheet(item: $manualTarget) { target in
+                ManualStateSheet(model: model, id: target.id)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                ToastView(message: toast, palette: palette)
+                    .padding(.bottom, 24)
+                    .padding(.horizontal, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: model.toast)
+        .sensoryFeedback(.success, trigger: model.toast) { _, new in new != nil }
+        .onChange(of: model.toast) { _, new in
+            if let new { AccessibilityNotification.Announcement(new).post() }
         }
         .tint(palette.accent)
         .commandError($model.errorMessage)
@@ -116,6 +143,28 @@ struct DevicesView: View {
     }
 }
 
+/// What this iPhone believes about the thermostat, and where that belief comes from.
+struct LastKnownState {
+    let direction: BotDirection?
+    let source: String
+
+    var value: String { direction?.title ?? "Unknown" }
+
+    init(_ device: DeviceRecord) {
+        func time(_ date: Date) -> String { friendlyTime(date) }
+        if device.manualStateTakesPrecedence, let manual = device.latestManualState {
+            direction = manual.direction
+            source = "Set manually · \(time(manual.date))"
+        } else if let acknowledged = device.lastAcknowledged {
+            direction = acknowledged.direction
+            source = "Bot confirmed · \(time(acknowledged.date))" + (acknowledged.source == .shortcut ? " · Shortcut" : "")
+        } else {
+            direction = nil
+            source = "Send ON or OFF, or set it manually."
+        }
+    }
+}
+
 private struct DeviceCard: View {
     let device: DeviceRecord
     let work: AppModel.Work?
@@ -124,6 +173,7 @@ private struct DeviceCard: View {
     let send: (BotAction) -> Void
     let cancel: () -> Void
     let dismissWarning: (UUID) -> Void
+    let setState: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -144,10 +194,21 @@ private struct DeviceCard: View {
                             .font(.subheadline)
                             .foregroundStyle(palette.secondary)
                     }
+                    if device.sharedBot != nil {
+                        Label("Shared", systemImage: "person.2.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(palette.quiet, in: Capsule())
+                            .padding(.top, 3)
+                            .accessibilityLabel("Shared with other iPhones")
+                            .accessibilityIdentifier("sharedBadge")
+                    }
                 }
                 Spacer(minLength: 0)
             }
-            acknowledgment
+            statePanel
             if let uncertainty = device.physicalUncertainty,
                device.dismissedWarningIDs?.contains(uncertainty.id) != true {
                 StatusPanel(title: uncertainty.physicalNotice,
@@ -160,14 +221,13 @@ private struct DeviceCard: View {
                 attemptStatus(attempt)
             }
             if let notice = device.sharedTimingNotice {
-                StatusPanel(title: "Shared timing", message: notice, icon: "antenna.radiowaves.left.and.right",
+                StatusPanel(title: "Sharing", message: notice, icon: "antenna.radiowaves.left.and.right",
                             tint: palette.warning)
             }
             if device.requiresAuthentication {
                 StatusPanel(title: "Authentication required", message: "Password-protected Bots are unsupported.",
                             icon: "lock", tint: palette.warning)
             }
-            info
             if typeSize.isAccessibilitySize {
                 VStack(spacing: 10) { actionButtons }
             } else {
@@ -181,11 +241,61 @@ private struct DeviceCard: View {
                         .frame(minHeight: 44)
                 }
             }
-            Divider().accessibilityHidden(true)
+            footer
+        }
+        .padding(19)
+        .background(palette.card, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var statePanel: some View {
+        let state = LastKnownState(device)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return layout {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Last known state")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.secondary)
+                Text(state.value)
+                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                Text(state.source)
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("lastAcknowledgedCommand")
+            Button(action: setState) {
+                Label("Set state", systemImage: "pencil")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(work != nil)
+            .accessibilityLabel("Set state manually")
+            .accessibilityHint("Records the thermostat's state without sending anything to \(device.labels.name)")
+            .accessibilityIdentifier("setStateButton")
+        }
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.quiet, in: RoundedRectangle(cornerRadius: 15))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if let snapshot = device.lastInfo {
+                let stale = Date().timeIntervalSince(snapshot.date) >= 24 * 60 * 60
+                Label("Battery \(snapshot.info.battery)%" + (stale ? " (stale)" : ""), systemImage: "battery.75percent")
+                    .font(.footnote)
+                    .foregroundStyle(stale ? palette.warning : palette.secondary)
+            }
+            Spacer(minLength: 0)
             NavigationLink(value: device.id) {
-                HStack {
-                    Label("History & details", systemImage: "clock.arrow.circlepath")
-                    Spacer()
+                HStack(spacing: 4) {
+                    Text("Details")
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))
                         .accessibilityHidden(true)
@@ -193,45 +303,9 @@ private struct DeviceCard: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .accessibilityHint("Opens details for \(device.labels.name)")
+            .accessibilityLabel("Details for \(device.labels.name)")
+            .accessibilityIdentifier("botDetails")
         }
-        .padding(19)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: 24))
-    }
-
-    private var acknowledgment: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if device.manualStateTakesPrecedence, let manual = device.latestManualState {
-                Text("Last recorded state")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(palette.secondary)
-                Text(manual.direction.title)
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                let time = manual.date.formatted(date: .abbreviated, time: .shortened)
-                Text("Manually reported · \(time)")
-                    .font(.footnote)
-                    .foregroundStyle(palette.secondary)
-            } else {
-                Text("Last acknowledged command")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(palette.secondary)
-                if let acknowledged = device.lastAcknowledged {
-                    Text(acknowledged.direction.title)
-                        .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                    Text(acknowledged.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.footnote)
-                        .foregroundStyle(palette.secondary)
-                } else {
-                    Text("Not yet")
-                        .font(.system(.title, design: .rounded).weight(.semibold))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(palette.quiet, in: RoundedRectangle(cornerRadius: 15))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("lastAcknowledgedCommand")
     }
 
     private func attemptStatus(_ attempt: CommandAttempt) -> some View {
@@ -244,37 +318,6 @@ private struct DeviceCard: View {
                             dismiss: { dismissWarning(attempt.id) })
             }
         }
-    }
-
-    private var info: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            if let snapshot = device.lastInfo {
-                let isStale = context.date.timeIntervalSince(snapshot.date) >= 24 * 60 * 60
-                VStack(alignment: .leading, spacing: 6) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 14) { infoValues(snapshot.info) }
-                            .fixedSize(horizontal: true, vertical: false)
-                        VStack(alignment: .leading, spacing: 6) { infoValues(snapshot.info) }
-                    }
-                    let age = Text(snapshot.date, style: .relative)
-                    let updated: LocalizedStringKey = isStale ? "Stale · Updated \(age) ago" : "Updated \(age) ago"
-                    Text(updated)
-                        .font(.footnote)
-                        .foregroundStyle(isStale ? palette.warning : palette.secondary)
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                Text("Battery and firmware unavailable. Refresh in Details.")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func infoValues(_ info: BotInfo) -> some View {
-        Label("Battery \(info.battery)%", systemImage: "battery.75percent")
-        Label("Firmware \(info.firmware)", systemImage: "cpu")
     }
 
     @ViewBuilder
@@ -307,7 +350,7 @@ private struct DeviceCard: View {
     }
 }
 
-private struct BotButtonStyle: ButtonStyle {
+struct BotButtonStyle: ButtonStyle {
     let color: Color
     let ink: Color
     @Environment(\.isEnabled) private var enabled
@@ -317,6 +360,28 @@ private struct BotButtonStyle: ButtonStyle {
             .foregroundStyle(ink)
             .background(color, in: RoundedRectangle(cornerRadius: 15))
             .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.55)
+    }
+}
+
+private struct ToastView: View {
+    let message: String
+    let palette: BotPalette
+
+    var body: some View {
+        Label {
+            Text(message)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.offInk)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(palette.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.secondary.opacity(0.25)))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("toast")
     }
 }
 

@@ -148,9 +148,15 @@ struct GetLastCommandIntent: AppIntent {
         if let acknowledged = current.lastAcknowledged {
             message = "Last acknowledged command on this iPhone for \(current.labels.name): \(acknowledged.direction.title) at \(acknowledged.date.formatted(date: .abbreviated, time: .shortened))."
         }
-        if current.manualStateTakesPrecedence, let manual = current.latestManualState {
-            let time = manual.date.formatted(date: .abbreviated, time: .shortened)
-            message = "\(current.labels.name) was manually reported \(manual.direction.title) at \(time). " + message
+        if let known = current.lastKnown {
+            let time = known.date.formatted(date: .abbreviated, time: .shortened)
+            switch known.kind {
+            case .manual:
+                message = "\(current.labels.name) was manually reported \(known.direction.title) at \(time). " + message
+            case .otherDevice:
+                message = "\(current.labels.name) was confirmed \(known.direction.title) by another device at \(time). " + message
+            case .thisPhone: break
+            }
         }
         if let attempt = current.latestAttempt, attempt.isPending {
             message += " \(attempt.title) is in progress."

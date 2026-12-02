@@ -175,6 +175,9 @@ struct DeviceStore: Sendable {
             let previous = devices[index].sharedBot
             if previous?.sharedID != settings?.sharedID || previous?.server != settings?.server {
                 devices[index].sharedManualState = nil
+                devices[index].sharedConfirmation = nil
+                devices[index].bridgeSeenAt = nil
+                devices[index].lastSharedConfirmationRequestID = nil
             }
             devices[index].sharedBot = settings
             devices[index].sharedTimingNotice = nil
@@ -191,6 +194,28 @@ struct DeviceStore: Sendable {
             } else if state.date >= (devices[index].sharedManualState?.date ?? .distantPast) {
                 devices[index].sharedManualState = state
             }
+        }
+    }
+
+    func recordSharedStatus(_ id: UUID, status: SharedBotStatus, shared settings: SharedBotSettings) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            guard devices[index].sharedBot == settings else { return }
+            if let state = status.manual, state.date >= (devices[index].sharedManualState?.date ?? .distantPast) {
+                devices[index].sharedManualState = state
+            }
+            if let confirmed = status.confirmed,
+               confirmed.date >= (devices[index].sharedConfirmation?.date ?? .distantPast) {
+                devices[index].sharedConfirmation = confirmed
+            }
+            if let seen = status.bridgeSeen { devices[index].bridgeSeenAt = seen }
+        }
+    }
+
+    func setSharedConfirmationRequestID(_ id: UUID, requestID: UUID) throws {
+        try transaction { devices in
+            let index = try index(of: id, in: devices)
+            devices[index].lastSharedConfirmationRequestID = requestID
         }
     }
 

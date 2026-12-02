@@ -9,6 +9,8 @@ final class MockSharedServer: SharedTimingService, SharedBotCoordinating, Shared
     private let lock = NSLock()
     private var lastActivity: [UUID: Date] = [:]
     private var manual: [UUID: ManualBotState] = [:]
+    private var confirmed: [UUID: SharedConfirmation] = [:]
+    private var bridgeSeen: [UUID: Date] = [:]
     private let delay: Duration
 
     init(delay: Duration = .milliseconds(300)) {
@@ -43,12 +45,29 @@ final class MockSharedServer: SharedTimingService, SharedBotCoordinating, Shared
         return SharedBotLease(requestID: UUID(), recentActivity: recent, deadline: .now + .seconds(30))
     }
 
-    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) async throws {
-        if possibleWrite { lock.withLock { lastActivity[settings.sharedID] = Date() } }
+    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool,
+                direction: BotDirection?) async throws {
+        guard possibleWrite else { return }
+        let now = Date()
+        lock.withLock {
+            lastActivity[settings.sharedID] = now
+            if let direction {
+                confirmed[settings.sharedID] = SharedConfirmation(direction: direction, date: now,
+                                                                  requestID: lease.requestID)
+            }
+        }
     }
 
-    func manualState(_ settings: SharedBotSettings) async throws -> ManualBotState? {
-        lock.withLock { manual[settings.sharedID] }
+    func status(_ settings: SharedBotSettings) async throws -> SharedBotStatus {
+        lock.withLock {
+            SharedBotStatus(manual: manual[settings.sharedID], confirmed: confirmed[settings.sharedID],
+                            bridgeSeen: bridgeSeen[settings.sharedID])
+        }
+    }
+
+    /// Test hook: pretend the Bot Bridge checked in for every shared Bot.
+    func setBridgeSeen(_ date: Date?, for sharedID: UUID) {
+        lock.withLock { bridgeSeen[sharedID] = date }
     }
 
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState {

@@ -52,9 +52,8 @@ final class CommandCoordinator {
 
     func refreshManualState(for id: UUID) async throws {
         guard let settings = try store.devices().first(where: { $0.id == id })?.sharedBot else { return }
-        if let state = try await sharedState.manualState(settings) {
-            try store.recordManualState(id, state: state, shared: settings)
-        }
+        let status = try await sharedState.status(settings)
+        try store.recordSharedStatus(id, status: status, shared: settings)
     }
 
     func send(_ action: BotAction, to id: UUID, source: CommandSource,
@@ -101,9 +100,21 @@ final class CommandCoordinator {
             outcome = .failure(error)
         }
 
+        // Only an acknowledged ON or OFF counts. A wake tap or a failed attempt carries no direction.
+        var direction: BotDirection?
+        if possibleWrite, case .success(let attempt) = outcome, attempt.outcome == .acknowledged,
+           attempt.purpose != .wake {
+            direction = attempt.action.direction
+        }
+        // Remember the request first, so a finish the server received but we never heard back about
+        // is still recognised as this phone's own confirmation.
+        if direction != nil {
+            try? store.setSharedConfirmationRequestID(saved.id, requestID: reservation.requestID)
+        }
         let notice: String?
         do {
-            try await coordination.finish(settings, lease: reservation, possibleWrite: possibleWrite)
+            try await coordination.finish(settings, lease: reservation, possibleWrite: possibleWrite,
+                                          direction: direction)
             notice = nil
         } catch {
             notice = "The server did not confirm release of the shared timing reservation. It will expire."

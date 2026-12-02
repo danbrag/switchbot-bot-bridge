@@ -119,6 +119,10 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
     var sharedTimingNotice: String?
     var manualState: ManualBotState?
     var sharedManualState: ManualBotState?
+    var sharedConfirmation: SharedConfirmation?
+    var bridgeSeenAt: Date?
+    // Lease request of this phone's last finish that carried a direction.
+    var lastSharedConfirmationRequestID: UUID?
     // Retained independently of the bounded history. Info and failed writes cannot hide it.
     var latestPhysicalUncertainty: CommandAttempt?
 
@@ -131,12 +135,44 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
         [manualState, sharedManualState].compactMap { $0 }.max { $0.date < $1.date }
     }
 
-    var manualStateTakesPrecedence: Bool {
-        (latestManualState?.date ?? .distantPast) > (lastAcknowledged?.date ?? .distantPast)
+    /// A shared confirmation from some other device. This phone's own is already in `lastAcknowledged`.
+    var otherDeviceConfirmation: SharedConfirmation? {
+        guard let confirmation = sharedConfirmation,
+              confirmation.requestID != lastSharedConfirmationRequestID else { return nil }
+        return confirmation
+    }
+
+    enum LastKnownKind: Equatable, Sendable { case thisPhone, manual, otherDevice }
+
+    struct LastKnown: Equatable, Sendable {
+        let direction: BotDirection
+        let date: Date
+        let kind: LastKnownKind
+    }
+
+    /// Newest of this phone's confirmation, a manual report, and another device's confirmation.
+    /// Ties favour the earlier entry in that order.
+    var lastKnown: LastKnown? {
+        var candidates: [LastKnown] = []
+        if let a = lastAcknowledged { candidates.append(LastKnown(direction: a.direction, date: a.date, kind: .thisPhone)) }
+        if let m = latestManualState { candidates.append(LastKnown(direction: m.direction, date: m.date, kind: .manual)) }
+        if let c = otherDeviceConfirmation { candidates.append(LastKnown(direction: c.direction, date: c.date, kind: .otherDevice)) }
+        return candidates.reduce(nil) { best, next in
+            guard let best else { return next }
+            return next.date > best.date ? next : best
+        }
+    }
+
+    var manualStateTakesPrecedence: Bool { lastKnown?.kind == .manual }
+
+    /// Latest time anything other than a wake tap from this phone is known to have touched the Bot.
+    private var latestObservation: Date {
+        [lastAcknowledged?.date, latestManualState?.date, otherDeviceConfirmation?.date]
+            .compactMap { $0 }.max() ?? .distantPast
     }
 
     var physicalUncertainty: CommandAttempt? {
-        let lastObservation = max(lastAcknowledged?.date ?? .distantPast, latestManualState?.date ?? .distantPast)
+        let lastObservation = latestObservation
         let latest = latestPhysicalUncertainty.flatMap { attempt in
             (attempt.finishedAt ?? attempt.startedAt) > lastObservation ? attempt : nil
         }
@@ -155,7 +191,7 @@ struct DeviceRecord: Identifiable, Codable, Equatable, Sendable {
             [.acknowledged, .rejected, .unknown].contains($0.outcome) }?.finishedAt
         let legacyDates = [legacyDate, lastAcknowledged?.date, latestPhysicalUncertainty?.finishedAt]
         let lastWrite = lastActuationWriteAt ?? legacyDates.compactMap { $0 }.max()
-        let previous = [lastWrite, latestManualState?.date].compactMap { $0 }.max()
+        let previous = [lastWrite, latestManualState?.date, otherDeviceConfirmation?.date].compactMap { $0 }.max()
         let idle = previous.map { date.timeIntervalSince($0) > 45 } ?? true
         return idle ? wakeTap.action : nil
     }

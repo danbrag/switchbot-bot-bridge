@@ -347,6 +347,97 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(try second.record().latestManualState, original)
     }
 
+    @MainActor
+    func testFinishSendsDirectionOnlyForAcknowledgedOnOff() async throws {
+        let server = MockSharedTiming()
+        let fixture = try Fixture(coordination: server)
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+        _ = try await fixture.send(.on)   // wake tap (OFF) then ON
+        _ = try await fixture.send(.press)
+        _ = try await fixture.send(.info)
+        let reports = await server.finished
+        XCTAssertEqual(reports.map(\.direction), [.on, nil])
+        XCTAssertEqual(reports.map(\.possibleWrite), [true, true])
+        XCTAssertEqual(try fixture.record().lastSharedConfirmationRequestID, reports[0].requestID)
+    }
+
+    @MainActor
+    func testRejectedWakeTapSendsNoDirection() async throws {
+        let server = MockSharedTiming()
+        let fixture = try Fixture(coordination: server)
+        defer { fixture.cleanUp() }
+        try fixture.useSharedBot(UUID())
+        fixture.mock.scenario = .rejected
+        _ = try await fixture.send(.on)
+        let reports = await server.finished
+        XCTAssertEqual(reports.map(\.direction), [nil])
+        XCTAssertNil(try fixture.record().lastSharedConfirmationRequestID)
+    }
+
+    @MainActor
+    func testOwnSharedConfirmationIsIgnoredAndAnotherPhonesBecomesLastKnown() async throws {
+        let timing = MockSharedTiming()
+        let state = MockManualState()
+        let fixture = try Fixture(coordination: timing, sharedState: state)
+        defer { fixture.cleanUp() }
+        let sharedID = UUID()
+        try fixture.useSharedBot(sharedID)
+        _ = try await fixture.send(.on)
+        let finished = await timing.finished
+        let own = try XCTUnwrap(finished.first?.requestID)
+
+        await state.setConfirmation(SharedConfirmation(direction: .on, date: Date().addingTimeInterval(5), requestID: own),
+                                    for: sharedID)
+        try await fixture.coordinator.refreshManualState(for: fixture.id)
+        var saved = try fixture.record()
+        XCTAssertNotNil(saved.sharedConfirmation)
+        XCTAssertNil(saved.otherDeviceConfirmation)
+        XCTAssertEqual(saved.lastKnown?.kind, .thisPhone)
+
+        let newer = Date().addingTimeInterval(60)
+        await state.setConfirmation(SharedConfirmation(direction: .off, date: newer, requestID: UUID()), for: sharedID)
+        let seen = Date().addingTimeInterval(-30)
+        await state.setBridgeSeen(seen, for: sharedID)
+        try await fixture.coordinator.refreshManualState(for: fixture.id)
+        saved = try fixture.record()
+        XCTAssertEqual(saved.lastKnown?.kind, .otherDevice)
+        XCTAssertEqual(saved.lastKnown?.direction, .off)
+        XCTAssertEqual(LastKnownState(saved).source, "Confirmed by another device · \(friendlyTime(newer))")
+        XCTAssertEqual(saved.bridgeSeenAt, seen)
+        XCTAssertNil(saved.wakeAction(for: .on, at: newer.addingTimeInterval(10)))
+        XCTAssertNotNil(saved.wakeAction(for: .on, at: newer.addingTimeInterval(60)))
+
+        // Relinking to a different shared Bot forgets everything from the old one.
+        try fixture.useSharedBot(UUID())
+        saved = try fixture.record()
+        XCTAssertNil(saved.sharedConfirmation)
+        XCTAssertNil(saved.bridgeSeenAt)
+        XCTAssertNil(saved.lastSharedConfirmationRequestID)
+        XCTAssertNotEqual(saved.lastKnown?.kind, .otherDevice)
+    }
+
+    func testStatusWithoutNewFieldsStillParsesAndNewFieldsDo() throws {
+        let id = UUID()
+        let old = Data(#"{"manual_state":null}"#.utf8)
+        let oldDecoded = try JSONDecoder().decode(SharedBotAPI.ManualResponse.self, from: old).status
+        XCTAssertEqual(oldDecoded, SharedBotStatus())
+        let json = #"{"manual_state":null,"last_confirmed":{"direction":"off","recorded_ms":1700000000000,"request_id":"\#(id.uuidString.lowercased())"},"bridge_seen_ms":1700000001000}"#
+        let decoded = try JSONDecoder().decode(SharedBotAPI.ManualResponse.self, from: Data(json.utf8)).status
+        XCTAssertEqual(decoded.confirmed, SharedConfirmation(direction: .off, date: Date(timeIntervalSince1970: 1_700_000_000),
+                                                            requestID: id))
+        XCTAssertEqual(decoded.bridgeSeen, Date(timeIntervalSince1970: 1_700_000_001))
+    }
+
+    func testBridgePresenceText() {
+        let now = Date()
+        XCTAssertNil(bridgePresenceText(nil))
+        XCTAssertEqual(bridgePresenceText(now.addingTimeInterval(-20), now: now),
+                       "Voice control (Bot Bridge): Online · seen just now")
+        XCTAssertEqual(bridgePresenceText(now.addingTimeInterval(-3600), now: now),
+                       "Voice control (Bot Bridge): Offline since \(friendlyTime(now.addingTimeInterval(-3600), now: now))")
+    }
+
     func testEnrollmentCodeRoundTripAndRejectsInvalidInput() throws {
         let entry = BotEnrollment(server: "https://timing.example.com", id: UUID(),
                                   token: String(repeating: "ab", count: 32))
@@ -546,6 +637,8 @@ private actor MockSharedTiming: SharedBotCoordinating {
     struct Completion: Sendable {
         let sharedID: UUID
         let possibleWrite: Bool
+        let direction: BotDirection?
+        let requestID: UUID
     }
 
     private let claimFault: SharedBotError?
@@ -569,8 +662,10 @@ private actor MockSharedTiming: SharedBotCoordinating {
                               deadline: ContinuousClock.now + leaseDuration)
     }
 
-    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) throws {
-        finished.append(Completion(sharedID: settings.sharedID, possibleWrite: possibleWrite))
+    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool,
+                direction: BotDirection?) throws {
+        finished.append(Completion(sharedID: settings.sharedID, possibleWrite: possibleWrite,
+                                   direction: direction, requestID: lease.requestID))
         if let finishFault { throw finishFault }
         if possibleWrite { recent.insert(settings.sharedID) }
     }
@@ -579,11 +674,19 @@ private actor MockSharedTiming: SharedBotCoordinating {
 
 private actor MockManualState: SharedBotStateManaging {
     private var reports: [UUID: ManualBotState] = [:]
+    private var confirmations: [UUID: SharedConfirmation] = [:]
+    private var bridge: [UUID: Date] = [:]
     private var unavailable = false
+
+    func setConfirmation(_ confirmation: SharedConfirmation, for id: UUID) { confirmations[id] = confirmation }
+    func setBridgeSeen(_ date: Date, for id: UUID) { bridge[id] = date }
 
     func setUnavailable() { unavailable = true }
 
-    func manualState(_ settings: SharedBotSettings) -> ManualBotState? { reports[settings.sharedID] }
+    func status(_ settings: SharedBotSettings) -> SharedBotStatus {
+        SharedBotStatus(manual: reports[settings.sharedID], confirmed: confirmations[settings.sharedID],
+                        bridgeSeen: bridge[settings.sharedID])
+    }
 
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) throws -> ManualBotState {
         if unavailable { throw SharedBotError.unavailable }

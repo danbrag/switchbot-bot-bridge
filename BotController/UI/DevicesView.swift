@@ -152,12 +152,17 @@ struct LastKnownState {
 
     init(_ device: DeviceRecord) {
         func time(_ date: Date) -> String { friendlyTime(date) }
-        if device.manualStateTakesPrecedence, let manual = device.latestManualState {
-            direction = manual.direction
-            source = "Set manually · \(time(manual.date))"
-        } else if let acknowledged = device.lastAcknowledged {
-            direction = acknowledged.direction
-            source = "Bot confirmed · \(time(acknowledged.date))" + (acknowledged.source == .shortcut ? " · Shortcut" : "")
+        if let known = device.lastKnown {
+            direction = known.direction
+            switch known.kind {
+            case .manual:
+                source = "Set manually · \(time(known.date))"
+            case .otherDevice:
+                source = "Confirmed by another device · \(time(known.date))"
+            case .thisPhone:
+                source = "Bot confirmed · \(time(known.date))"
+                    + (device.lastAcknowledged?.source == .shortcut ? " · Shortcut" : "")
+            }
         } else {
             direction = nil
             source = "Send ON or OFF, or set it manually."

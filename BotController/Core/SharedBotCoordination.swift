@@ -193,13 +193,27 @@ enum SharedBotCredentials {
     }
 }
 
+/// An ON or OFF the Bot acknowledged for any phone or the Bot Bridge, as recorded by the server.
+struct SharedConfirmation: Codable, Equatable, Sendable {
+    let direction: BotDirection
+    let date: Date
+    let requestID: UUID
+}
+
+struct SharedBotStatus: Equatable, Sendable {
+    var manual: ManualBotState?
+    var confirmed: SharedConfirmation?
+    var bridgeSeen: Date?
+}
+
 protocol SharedBotCoordinating: Sendable {
     func claim(_ settings: SharedBotSettings) async throws -> SharedBotLease
-    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) async throws
+    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool,
+                direction: BotDirection?) async throws
 }
 
 protocol SharedBotStateManaging: Sendable {
-    func manualState(_ settings: SharedBotSettings) async throws -> ManualBotState?
+    func status(_ settings: SharedBotSettings) async throws -> SharedBotStatus
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState
 }
 
@@ -225,10 +239,12 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
     private struct LeaseRequest: Encodable {
         let requestID: String
         var possibleWrite: Bool?
+        var direction: BotDirection?
 
         enum CodingKeys: String, CodingKey {
             case requestID = "request_id"
             case possibleWrite = "possible_write"
+            case direction
         }
     }
 
@@ -242,7 +258,7 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
         }
     }
 
-    private struct ManualResponse: Decodable {
+    struct ManualResponse: Decodable {
         struct Report: Decodable {
             let id: UUID
             let direction: BotDirection
@@ -259,10 +275,45 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
             }
         }
 
+        struct Confirmation: Decodable {
+            let direction: BotDirection
+            let recordedMilliseconds: Int64
+            let requestID: UUID
+
+            enum CodingKeys: String, CodingKey {
+                case direction
+                case recordedMilliseconds = "recorded_ms"
+                case requestID = "request_id"
+            }
+        }
+
         let report: Report?
+        let confirmation: Confirmation?
+        let bridgeSeenMilliseconds: Int64?
 
         enum CodingKeys: String, CodingKey {
             case report = "manual_state"
+            case confirmation = "last_confirmed"
+            case bridgeSeenMilliseconds = "bridge_seen_ms"
+        }
+
+        /// Servers older than 0.5.0 omit the confirmation and presence fields.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            report = try container.decodeIfPresent(Report.self, forKey: .report)
+            confirmation = try? container.decodeIfPresent(Confirmation.self, forKey: .confirmation)
+            bridgeSeenMilliseconds = try? container.decodeIfPresent(Int64.self, forKey: .bridgeSeenMilliseconds)
+        }
+
+        var status: SharedBotStatus {
+            SharedBotStatus(
+                manual: report?.state,
+                confirmed: confirmation.map {
+                    SharedConfirmation(direction: $0.direction,
+                                       date: Date(timeIntervalSince1970: Double($0.recordedMilliseconds) / 1000),
+                                       requestID: $0.requestID)
+                },
+                bridgeSeen: bridgeSeenMilliseconds.map { Date(timeIntervalSince1970: Double($0) / 1000) })
         }
     }
 
@@ -371,17 +422,19 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
                               deadline: started + .milliseconds(response.leaseMilliseconds))
     }
 
-    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool) async throws {
+    func finish(_ settings: SharedBotSettings, lease: SharedBotLease, possibleWrite: Bool,
+                direction: BotDirection?) async throws {
         let token = try SharedBotCredentials.read(settings.credentialID)
         let body = try JSONEncoder().encode(LeaseRequest(requestID: lease.requestID.uuidString.lowercased(),
-                                                        possibleWrite: possibleWrite))
+                                                        possibleWrite: possibleWrite,
+                                                        direction: possibleWrite ? direction : nil))
         _ = try await request("finish", settings: settings, token: token, body: body, expectedStatus: 204)
     }
 
-    func manualState(_ settings: SharedBotSettings) async throws -> ManualBotState? {
+    func status(_ settings: SharedBotSettings) async throws -> SharedBotStatus {
         let token = try SharedBotCredentials.read(settings.credentialID)
         let data = try await request("status", settings: settings, token: token, body: Data("{}".utf8), expectedStatus: 200)
-        return try JSONDecoder().decode(ManualResponse.self, from: data).report?.state
+        return try JSONDecoder().decode(ManualResponse.self, from: data).status
     }
 
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState {

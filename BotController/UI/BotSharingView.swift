@@ -222,7 +222,12 @@ struct BotSharingView: View {
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("sharedStatus")
             } footer: {
-                Text("Commands for \(device.labels.name) are coordinated with your other iPhones.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Commands for \(device.labels.name) are coordinated with your other iPhones.")
+                    if let presence = bridgePresenceText(device.bridgeSeenAt) {
+                        Text(presence).accessibilityIdentifier("bridgePresence")
+                    }
+                }
             }
             Section {
                 if let code {

@@ -25,6 +25,10 @@ struct DeviceDetails: View {
                     .accessibilityIdentifier("sharingRow")
                 } header: {
                     Text("Sharing")
+                } footer: {
+                    if device.sharedBot != nil, let presence = bridgePresenceText(device.bridgeSeenAt) {
+                        Text(presence)
+                    }
                 }
                 ThermostatWakeSection(
                     tap: Binding(
@@ -121,7 +125,7 @@ struct DeviceDetails: View {
                 .frame(minHeight: 44)
                 .disabled(model.work != nil || model.storageIssue != nil)
                 .accessibilityIdentifier("setStateManually")
-            if device.manualStateTakesPrecedence, let confirmed = device.lastAcknowledged {
+            if device.lastKnown?.kind != .thisPhone, let confirmed = device.lastAcknowledged {
                 LabeledContent("Last Bot confirmation",
                                value: "\(confirmed.direction.title) · \(friendlyTime(confirmed.date))")
                     .font(.subheadline)
@@ -146,7 +150,7 @@ struct DeviceDetails: View {
         } header: {
             Text("State")
         } footer: {
-            Text("Last known state comes from this iPhone’s Bot confirmations and manual entries. It can differ from the thermostat if someone changes it by hand.")
+            Text("Last known state comes from Bot confirmations (from this iPhone or another device) and manual entries. It can differ from the thermostat if someone changes it by hand.")
         }
     }
 

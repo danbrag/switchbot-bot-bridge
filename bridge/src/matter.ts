@@ -45,14 +45,18 @@ export function createBotOnOffServer(control: BotControl, log: Logger = nullLogg
 
     override async on() {
       this.#assertLiveCommand('ON');
+      const started = Date.now();
       try { await control.command(this.endpoint.id, 'on'); } catch (e) { log.warn('Matter ON failed:', e); throw failure(e); }
       await super.on();
+      log.info(`Matter ON returning success after ${Date.now() - started} ms`);
     }
 
     override async off() {
       this.#assertLiveCommand('OFF');
+      const started = Date.now();
       try { await control.command(this.endpoint.id, 'off'); } catch (e) { log.warn('Matter OFF failed:', e); throw failure(e); }
       await super.off();
+      log.info(`Matter OFF returning success after ${Date.now() - started} ms`);
     }
 
     // Timed ON starts a timer that later turns the Bot off by itself, so it isn't offered.
@@ -150,6 +154,13 @@ export class MatterBridge {
   }
 
   endpoint(botId: string): BotEndpoint | undefined { return this.endpoints.get(botId); }
+
+  async removeBot(botId: string): Promise<void> {
+    const endpoint = this.endpoints.get(botId);
+    if (!endpoint) return;
+    await endpoint.delete();
+    this.endpoints.delete(botId);
+  }
 
   async start(): Promise<void> {
     if (!this.node) throw new Error('Matter node was not built');

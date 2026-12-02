@@ -66,6 +66,7 @@ function describe(e: unknown): string {
 
 export async function sendSequence(deps: SequenceDeps, bot: SequenceTarget, action: Direction): Promise<SequenceResult> {
   const log = deps.log ?? nullLogger;
+  const started = deps.now();
   const notReady = () => new CommandFailed('Bot Bridge is not ready. The command was not sent.');
   if (deps.signal.aborted) throw new CommandFailed(CANCELLED);
   if (!deps.ready()) throw notReady();
@@ -74,6 +75,7 @@ export async function sendSequence(deps: SequenceDeps, bot: SequenceTarget, acti
   let lease: Lease;
   try {
     lease = await deps.sharing.claim();
+    log.info(`command timing: claim ${deps.now() - started} ms`);
   } catch (e) {
     throw new CommandFailed(describe(e));
   }
@@ -94,6 +96,7 @@ export async function sendSequence(deps: SequenceDeps, bot: SequenceTarget, acti
       },
     });
     const label = purpose === 'wake' ? 'Wake tap: ' : '';
+    log.info(`command timing: ${purpose} BLE ${result.timings.totalMs} ms; elapsed ${deps.now() - started} ms`);
     if (result.fault) throw new CommandFailed(label + result.fault, st.possibleWrite, lease.requestId);
     if (!result.packet) throw new CommandFailed(label + 'The Bot did not answer.', st.possibleWrite, lease.requestId);
     let reply;
@@ -133,5 +136,6 @@ export async function sendSequence(deps: SequenceDeps, bot: SequenceTarget, acti
   }
 
   if (failure) throw new CommandFailed(failure.message, st.possibleWrite, lease.requestId);
+  log.info(`command timing: completed ${deps.now() - started} ms; wake=${st.wakeSent}; finish=${finishNotice ? 'unconfirmed' : 'confirmed'}`);
   return { direction: action, requestId: lease.requestId, possibleWrite: st.possibleWrite, wakeSent: st.wakeSent, finishNotice };
 }

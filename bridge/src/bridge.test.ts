@@ -26,6 +26,38 @@ beforeEach(() => {
 const rejects = (p: Promise<unknown>) => assert.rejects(p, CommandFailed);
 
 describe('bridge state machine', () => {
+  it('removes a Bot without Bluetooth and rejects stale device commands', async () => {
+    await bridge.start();
+    bridge.beginRemove(BOT.id);
+    await assert.rejects(bridge.command(BOT.id, 'on'), /being removed/);
+    bridge.finishRemove(BOT.id);
+    assert.deepEqual(bridge.snapshot().bots, []);
+    await assert.rejects(bridge.command(BOT.id, 'on'), /not set up/);
+    assert.equal(transport.calls.length, 0);
+    assert.equal(sharing.claims, 0);
+  });
+
+  it('refuses removal while a physical command is active, without cancelling it', async () => {
+    await bridge.start();
+    const pending = bridge.command(BOT.id, 'on');
+    await manual.until(1);
+    assert.equal(bridge.snapshot().busy, true);
+    assert.throws(() => bridge.beginRemove(BOT.id), /current Bot command/);
+    manual.releaseAll();
+    await pending;
+    assert.equal(bridge.snapshot().busy, false);
+    assert.deepEqual(transport.writes, [OFF_HEX, ON_HEX]);
+  });
+
+  it('restores command admission when removal fails', async () => {
+    sharing.recentActivity = true;
+    await bridge.start();
+    bridge.beginRemove(BOT.id);
+    bridge.cancelRemove(BOT.id);
+    await bridge.command(BOT.id, 'on');
+    assert.deepEqual(transport.writes, [ON_HEX]);
+  });
+
   it('starts as starting and rejects commands until ready', async () => {
     assert.equal(bridge.state, 'starting');
     await rejects(bridge.command(BOT.id, 'on'));

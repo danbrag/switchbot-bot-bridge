@@ -24,6 +24,7 @@ export class Runtime {
   private unsubscribe?: () => void;
   private syncing = false;
   private resyncAgain = false;
+  private changingBots = false;
 
   constructor(private readonly opts: RuntimeOptions) {
     this.config = loadConfig(opts.dataDir);
@@ -72,11 +73,37 @@ export class Runtime {
   }
 
   async addBot(bot: BotConfig): Promise<void> {
-    this.config.bots.push(bot);
-    saveConfig(this.opts.dataDir, this.config);
-    this.bridge.addBot(bot);
-    await this.matter.addBot({ id: bot.id, name: bot.name });
-    await this.bridge.refreshAll();
+    if (this.changingBots) throw new Error('Bot list is being updated. Try again in a moment.');
+    if (this.config.bots.some((b) => b.id === bot.id || b.bleAddress === bot.bleAddress)) throw new Error('That Bot is already added.');
+    this.changingBots = true;
+    try {
+      await this.matter.addBot({ id: bot.id, name: bot.name });
+      try { saveConfig(this.opts.dataDir, { ...this.config, bots: [...this.config.bots, bot] }); }
+      catch (e) { await this.matter.removeBot(bot.id); throw e; }
+      this.config.bots.push(bot);
+      this.bridge.addBot(bot);
+      await this.bridge.refreshAll();
+    } finally { this.changingBots = false; }
+  }
+
+  async removeBot(botId: string): Promise<void> {
+    if (this.changingBots) throw new Error('Bot list is being updated. Try again in a moment.');
+    const bot = this.config.bots.find((b) => b.id === botId);
+    if (!bot) throw new Error('That Bot has already been removed.');
+    this.bridge.beginRemove(botId);
+    this.changingBots = true;
+    try {
+      await this.matter.removeBot(botId);
+      const bots = this.config.bots.filter((b) => b.id !== botId);
+      try { saveConfig(this.opts.dataDir, { ...this.config, bots }); }
+      catch (e) { await this.matter.addBot(bot); throw e; }
+      this.config.bots = bots;
+      this.bridge.finishRemove(botId);
+      this.opts.log.info('Bot removed from bridge');
+    } catch (e) {
+      this.bridge.cancelRemove(botId);
+      throw e;
+    } finally { this.changingBots = false; }
   }
 
   save(): void { saveConfig(this.opts.dataDir, this.config); }

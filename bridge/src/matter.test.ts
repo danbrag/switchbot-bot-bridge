@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { Environment, StorageService } from '@matter/main';
+import { Environment, Network, NetworkSimulator, StorageService } from '@matter/main';
 import { OnOffServer } from '@matter/main/behaviors/on-off';
 import { StatusResponseError } from '@matter/main/types';
 import type { Direction } from './protocol';
@@ -8,6 +8,8 @@ import { CommandFailed } from './sequence';
 import { BotControl, MatterBridge } from './matter';
 
 const BOT = '6f1d6b0e-3a58-4c0a-9a55-1b2f3c4d5e6f';
+// Matter initializes mDNS even before start(); keep every test off the real network.
+Environment.default.set(Network, new NetworkSimulator().addHost(1));
 
 class FakeControl implements BotControl {
   calls: [string, Direction][] = [];
@@ -85,6 +87,19 @@ describe('matter bridge', () => {
     assert.equal(bridge.endpoint(BOT)!.state.onOff.onOff, true);
     await bridge.setOnOff(BOT, null);
     assert.equal(bridge.endpoint(BOT)!.state.onOff.onOff, true);
+  });
+
+  it('removes an endpoint from the aggregator and can add it again without resetting the bridge', async () => {
+    const ep = bridge.endpoint(BOT)!;
+    const owner = ep.owner!;
+    const before = control.calls.length;
+    await bridge.removeBot(BOT);
+    assert.equal(bridge.endpoint(BOT), undefined);
+    assert.equal([...owner.parts].some((part) => part.id === BOT), false);
+    assert.equal(control.calls.length, before);
+    assert.match(bridge.pairing().qrPairingCode, /^MT:/);
+    await bridge.addBot({ id: BOT, name: 'Thermostat' });
+    assert.ok(bridge.endpoint(BOT));
   });
 });
 

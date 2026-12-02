@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Bot Bridge</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css"></head>
+<body>
+<header><div><div class="eyebrow">YOUR HOME, CONNECTED</div><h1>Bot Bridge</h1><p class="muted">Bring your Bluetooth Bots into your home apps.</p></div><span id="status" class="badge">Starting…</span></header>
+<div id="startupError" class="notice error" hidden></div>
+<div id="message" role="status" aria-live="polite"></div>
+<main>
+<section aria-labelledby="botsHeading"><div class="section-title"><h2 id="botsHeading">Your Bots <span id="count"></span></h2><button id="add" class="primary">Add Bot…</button></div>
+<div id="empty" class="empty" hidden><h3>Your first Bot starts here</h3><p>Use the sharing code from Bot Controller on your phone to add a nearby Bot.</p><button id="addFirst" class="primary">Add your first Bot</button></div>
+<div id="bots" class="bot-grid"></div>
+<p class="caption">States reflect the last acknowledged command or a state set in Bot Controller. Physical changes are not detected.</p>
+</section>
+<div class="lower-grid">
+<section class="panel" aria-labelledby="homeHeading"><h2 id="homeHeading">Home apps</h2><h3 id="pairingState">Checking pairing…</h3><p>Connect with Apple Home, Google Home, or Alexa. To add another home app, enable pairing in an app that is already connected.</p><button id="pairing">Show pairing code…</button></section>
+<section class="panel" aria-labelledby="settingsHeading"><h2 id="settingsHeading">Bridge settings</h2>
+<label class="setting"><span>Allow pressing Bots<small>Enable ON and OFF from your home apps.</small></span><input id="allowPressing" type="checkbox"></label>
+<label class="setting"><span>Keep awake on power<small>Prevent idle sleep while plugged in.</small></span><input id="keepAwakeOnPower" type="checkbox"></label>
+<label class="setting"><span>Start at login<small>Keep the bridge running in the background.</small></span><input id="startAtLogin" type="checkbox"></label>
+</section>
+</div>
+<aside class="notice"><strong>Your computer is the hub.</strong> <span id="power"></span> Closing a MacBook lid normally puts it to sleep. Commands received while asleep are not queued for later.</aside>
+</main>
+<footer><span>Closing this window keeps the bridge running in the menu bar or system tray.</span><button id="logs">Open logs</button></footer>
+<script src="dashboard.js"></script>
+</body></html>

@@ -35,6 +35,7 @@ export interface BotSnapshot {
 export interface BridgeSnapshot {
   state: BridgeState;
   reachable: boolean;
+  busy: boolean;
   bots: BotSnapshot[];
 }
 
@@ -73,6 +74,7 @@ export class Bridge {
   private readonly runtimes = new Map<string, Runtime>();
   private readonly inflight = new Set<InFlight>();
   private readonly listeners = new Set<() => void>();
+  private readonly removing = new Set<string>();
   private generation = 0;
   private timers: ReturnType<typeof setInterval>[] = [];
   private readonly now: () => number;
@@ -111,6 +113,22 @@ export class Bridge {
     this.emit();
   }
 
+  /** Block admission before asynchronous endpoint deletion. Never interrupt a physical command. */
+  beginRemove(botId: string): void {
+    if (!this.runtimes.has(botId)) throw new Error('That Bot has already been removed.');
+    if (this.inflight.size) throw new Error('Wait for the current Bot command to finish before removing a Bot.');
+    this.removing.add(botId);
+    this.emit();
+  }
+
+  finishRemove(botId: string): void {
+    this.runtimes.delete(botId);
+    this.removing.delete(botId);
+    this.emit();
+  }
+
+  cancelRemove(botId: string): void { this.removing.delete(botId); this.emit(); }
+
   /** Newest of server last_confirmed, server manual state and this bridge's own acknowledged command. */
   private computeOnOff(rt: Runtime): boolean | null {
     const candidates: { at: number; direction: Direction }[] = [];
@@ -127,6 +145,7 @@ export class Bridge {
     return {
       state: this._state,
       reachable: this._state === 'ready',
+      busy: this.inflight.size > 0 || this.removing.size > 0,
       bots: [...this.runtimes.values()].map((rt) => ({
         id: rt.config.id,
         name: rt.config.name,
@@ -254,11 +273,13 @@ export class Bridge {
   async command(botId: string, direction: Direction): Promise<void> {
     const rt = this.runtimes.get(botId);
     if (!rt) throw new CommandFailed('That Bot is not set up in Bot Bridge.');
+    if (this.removing.size) throw new CommandFailed('A Bot is being removed. Try again in a moment.');
     if (this._state !== 'ready') throw new CommandFailed(this.notReadyMessage());
     if (this.inflight.size > 0) throw new CommandFailed('Another Bot command is still running. Try again in a moment.');
 
     const ctx: InFlight = { controller: new AbortController(), commandWritten: false };
     this.inflight.add(ctx);
+    this.emit();
     const deps: SequenceDeps = {
       transport: this.opts.transport,
       sharing: rt.sharing,
@@ -287,6 +308,7 @@ export class Bridge {
       throw failed;
     } finally {
       this.inflight.delete(ctx);
+      this.emit();
     }
   }
 

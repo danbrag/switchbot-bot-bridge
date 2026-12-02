@@ -33,6 +33,15 @@ function renderBots(s) {
     card.append(element('p', b.pendingDirection ? `${b.pendingDirection.toUpperCase()} accepted; waiting for Bot confirmation…` : last ? `${last.message} · ${new Date(last.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}` : 'No commands from this bridge yet.', !b.pendingDirection && last && !last.ok ? 'bad' : undefined));
     const bottom = element('div', undefined, 'bot-bottom');
     bottom.append(element('small', b.serverReachable ? 'Sharing server connected' : 'Sharing server unavailable'));
+    const test = element('button', 'Test connection');
+    test.disabled = s.busy;
+    test.setAttribute('aria-label', `Test connection to ${b.name}`);
+    test.onclick = () => action(async () => {
+      test.disabled = true;
+      try { const r = await api.testSavedBot(b.id); message(r.message, !r.ok); }
+      finally { test.disabled = false; }
+    });
+    bottom.append(test);
     const remove = element('button', 'Remove…', 'danger');
     remove.disabled = s.busy;
     remove.setAttribute('aria-label', `Remove ${b.name}`);

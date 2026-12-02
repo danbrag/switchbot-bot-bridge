@@ -1,4 +1,5 @@
 import type { Adapter, Peripheral } from 'simplejsble';
+import { locateSavedPeripheral } from './discovery';
 import { MalformedReply, NOTIFY_CHAR, PAYLOADS, SERVICE, WRITE_CHAR, actionOf, decode } from '../protocol';
 import {
   BleTransport, FaultKind, RunHooks, RunResult, RunTimings, STAGE_TIMEOUTS_MS, ScanResult, StageTimeout,
@@ -76,13 +77,8 @@ export class SimpleBleTransport implements BleTransport {
     const known = this.seen.get(id);
     if (known) return known;
     const a = await this.getAdapter();
-    const deadline = Date.now() + STAGE_TIMEOUTS_MS.locate;
-    while (Date.now() < deadline) {
-      await a.scanFor(1000);
-      for (const p of a.scanGetResults()) this.remember(p);
-      const found = this.seen.get(id);
-      if (found) return found;
-    }
+    const found = await locateSavedPeripheral(a, id);
+    if (found) { this.seen.set(id, found); return found; }
     throw new Abort('unreachable', 'The saved Bot was not found nearby.');
   }
 

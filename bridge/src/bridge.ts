@@ -69,6 +69,9 @@ interface Runtime {
 interface InFlight {
   controller: AbortController;
   commandWritten: boolean;
+  botId: string;
+  direction: Direction;
+  completion: Promise<void>;
 }
 
 export class Bridge {
@@ -283,13 +286,23 @@ export class Bridge {
     if (!rt) throw new CommandFailed('That Bot is not set up in Bot Bridge.');
     if (this.removing.size) throw new CommandFailed('A Bot is being removed. Try again in a moment.');
     if (this._state !== 'ready') throw new CommandFailed(this.notReadyMessage());
-    if (this.inflight.size > 0) throw new CommandFailed('Another Bot command is still running. Try again in a moment.');
+    if (this.inflight.size > 0) {
+      const same = [...this.inflight].find((c) => c.botId === botId && c.direction === direction);
+      if (same) {
+        this.log.info(`${rt.config.name}: ${direction.toUpperCase()} already running; duplicate accepted without another write`);
+        return same.completion;
+      }
+      throw new CommandFailed('Another Bot command is still running. Try again in a moment.');
+    }
 
-    const ctx: InFlight = { controller: new AbortController(), commandWritten: false };
+    // Schedule the work on the next microtask so its completion is available before listeners
+    // run. This reserves one active operation; no second command is queued behind it.
+    const ctx: InFlight = { controller: new AbortController(), commandWritten: false, botId, direction,
+      completion: Promise.resolve().then(() => this.runCommand(rt, direction, ctx)) };
     this.inflight.add(ctx);
     rt.pendingDirection = direction;
     this.emit();
-    return this.runCommand(rt, direction, ctx);
+    return ctx.completion;
   }
 
   private async runCommand(rt: Runtime, direction: Direction, ctx: InFlight): Promise<void> {

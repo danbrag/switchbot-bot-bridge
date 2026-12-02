@@ -104,6 +104,12 @@ function registerIpc(rt: Runtime) {
     if (name === 'add-bot') openWindow('add-bot', 'Add Bot', 520, 680);
     else if (name === 'pairing') openWindow('pairing', 'Pair Bot Bridge', 440, 720);
   }, undefined));
+  ipcMain.handle('dashboard:test', guard(async (id: string) => {
+    const bot = rt.config.bots.find((b) => b.id === id);
+    if (!bot) return { ok: false, message: 'That Bot has already been removed.' };
+    if (rt.bridge.snapshot().busy) return { ok: false, message: 'Wait for the current operation to finish.' };
+    return testConnection(rt.transport, bot.bleAddress);
+  }, { ok: false, message: 'Not allowed.' }));
   ipcMain.handle('dashboard:remove', guard(async (id: string) => {
     const bot = rt.config.bots.find((b) => b.id === id);
     if (!bot) return { ok: false, message: 'That Bot has already been removed.' };

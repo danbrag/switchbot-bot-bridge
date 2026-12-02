@@ -32,7 +32,7 @@ button.danger { color: var(--bad); font-size: 12px; }
 small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
 .notice { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 12px; color: var(--muted); margin-top: 18px; }
 .notice strong { color: var(--fg); }
-.error, #message.bad { color: var(--bad); }
+.error, #message.bad, .bot-card .bad { color: var(--bad); }
 #message { margin-bottom: 12px; font-size: 12px; }
 #message:empty { display: none; }
 .empty { text-align: center; padding: 30px; }

@@ -10,6 +10,8 @@ On macOS the Dock icon appears while a window is open, including Add Bot and pai
 
 The state is historical evidence: an acknowledged Bot command or a state recorded in Bot Controller. Moving the thermostat manually is not automatically detected.
 
+Each saved Bot has a **Test connection** button. It reads battery and firmware using the saved Bluetooth identity, without pressing anything or changing settings. Use this to check the bridge-to-Bot link independently of a voice assistant. On macOS the bridge restores a saved CoreBluetooth identity after restart; when discovery is needed it uses one continuous six-second scan.
+
 ## Add or remove a Bot
 
 1. In Bot Controller on your phone, copy the Bot's sharing code.
@@ -40,7 +42,7 @@ Electron power blocker: <https://www.electronjs.org/docs/latest/api/power-save-b
 
 Apple Home, Google Home, Alexa, and every other Matter controller now receive a successful command response as soon as Bot Bridge accepts a live ON/OFF request. This response means **accepted**, not that the Bot or appliance has already completed the action. The bridge starts work immediately; it does not wait for the sharing server, wake tap, wake delay, or Bluetooth acknowledgment before responding to the home platform.
 
-The physical sequence still acquires the shared reservation, checks readiness and lease validity before each write, performs the optional wake operation, checks the real Bot acknowledgment, and releases the reservation. No retries or additional queued commands are introduced. An asleep, starting, resyncing, or known Bluetooth-off bridge, a stale endpoint, endpoint removal, or another active command still causes immediate refusal.
+The physical sequence still acquires the shared reservation, checks readiness and lease validity before each write, performs the optional wake operation, checks the real Bot acknowledgment, and releases the reservation. No retries or additional queued commands are introduced. A duplicate request for the same Bot and direction while that command is running shares its existing operation and receives acceptance without an additional physical command or reservation. A different direction or another Bot is refused while busy. An asleep, starting, resyncing, or known Bluetooth-off bridge, a stale endpoint, or endpoint removal still causes immediate refusal.
 
 The dashboard shows the pending direction and waits for Bot confirmation before changing its last known ON/OFF state. Runtime publishes that confirmed state to all home platforms independently of the command response. A later failure remains visible in the dashboard's latest result and the logs; it cannot retroactively change the successful acceptance response already sent to the home platform. Check the dashboard if the appliance did not act even though a voice assistant said OK. A Bot acknowledgment confirms the command, not the appliance's physical state.
 

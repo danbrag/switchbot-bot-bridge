@@ -26,6 +26,34 @@ beforeEach(() => {
 const rejects = (p: Promise<unknown>) => assert.rejects(p, CommandFailed);
 
 describe('bridge state machine', () => {
+  it('coalesces duplicate live requests into one operation without additional writes or reservations', async () => {
+    await bridge.start();
+    const completion = bridge.startCommand(BOT.id, 'on');
+    assert.equal(bridge.startCommand(BOT.id, 'on'), completion);
+    await manual.until(1);
+    assert.equal(bridge.startCommand(BOT.id, 'on'), completion);
+    assert.throws(() => bridge.startCommand(BOT.id, 'off'), /still running/);
+    manual.releaseAll();
+    await completion;
+    assert.equal(sharing.claims, 1);
+    assert.deepEqual(transport.writes, [OFF_HEX, ON_HEX]);
+    assert.equal(bridge.snapshot().bots[0].onOff, true);
+  });
+
+  it('does not accept duplicates while suspended and shares a late failure with every caller', async () => {
+    await bridge.start();
+    const completion = bridge.startCommand(BOT.id, 'on');
+    const duplicate = bridge.startCommand(BOT.id, 'on');
+    const outcomes = Promise.allSettled([completion, duplicate]);
+    await manual.until(1);
+    bridge.suspend();
+    assert.throws(() => bridge.startCommand(BOT.id, 'on'), /asleep/);
+    assert.deepEqual((await outcomes).map((r) => r.status), ['rejected', 'rejected']);
+    assert.deepEqual(transport.writes, [OFF_HEX]);
+    assert.equal(bridge.snapshot().busy, false);
+    assert.equal(bridge.snapshot().bots[0].lastResult?.ok, false);
+  });
+
   it('admission reserves the command immediately and keeps state unconfirmed until completion', async () => {
     assert.throws(() => bridge.startCommand(BOT.id, 'on'), /not ready|waking up/);
     await bridge.start();

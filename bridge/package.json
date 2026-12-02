@@ -1,0 +1,41 @@
+{
+  "name": "bot-bridge",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Bot Bridge BLE feasibility spike",
+  "main": "dist/spike.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "spike": "npm run build && electron .",
+    "pack": "npm run build && electron-builder --dir --mac --arm64"
+  },
+  "dependencies": {
+    "simplejsble": "^1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2"
+  },
+  "build": {
+    "appId": "local.botbridge.spike",
+    "productName": "Bot Bridge Spike",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "mac": {
+      "target": "dir",
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "Bot Bridge uses Bluetooth to talk to your SwitchBot Bot."
+      }
+    }
+  }
+}

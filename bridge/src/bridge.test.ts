@@ -259,16 +259,19 @@ describe('bridge state publishing', () => {
     await bridge.start();
     assert.equal(bridge.snapshot().bots[0].onOff, true);
     assert.equal(bridge.confirmationIsFromElsewhere(BOT.id), true);
+    assert.deepEqual(bridge.snapshot().bots[0].stateSource, { kind: 'otherDevice', direction: 'on', at: 200 });
 
     sharing.statusValue = { ...sharing.statusValue, manual: { id: 'm2', direction: 'off', recordedMs: 300 } };
     bridge.suspend();
     await bridge.resume();
     assert.equal(bridge.snapshot().bots[0].onOff, false);
+    assert.deepEqual(bridge.snapshot().bots[0].stateSource, { kind: 'manual', direction: 'off', at: 300 });
   });
 
   it('is unknown when nothing is known', async () => {
     await bridge.start();
     assert.equal(bridge.snapshot().bots[0].onOff, null);
+    assert.equal(bridge.snapshot().bots[0].stateSource, undefined);
   });
 
   it('own acknowledged command wins when it is the newest and is not "elsewhere"', async () => {
@@ -285,6 +288,7 @@ describe('bridge state publishing', () => {
     await bridge.refreshAll();
     assert.equal(bridge.confirmationIsFromElsewhere(BOT.id), false);
     assert.equal(bridge.snapshot().bots[0].onOff, true);
+    assert.equal(bridge.snapshot().bots[0].stateSource?.kind, 'bridge');
   });
 
   it('a phone command later than ours shows up after the next refresh', async () => {
@@ -294,6 +298,9 @@ describe('bridge state publishing', () => {
     sharing.statusValue = { manual: null, lastConfirmed: { direction: 'off', recordedMs: clock + 60_000, requestId: 'phone' }, bridgeSeenMs: null };
     await bridge.tick();
     assert.equal(bridge.snapshot().bots[0].onOff, false);
+    const snap = bridge.snapshot().bots[0];
+    assert.equal(snap.stateSource?.kind, 'otherDevice');
+    assert.ok(snap.stateSource!.at > snap.lastResult!.at, 'newer than this bridge\'s own result');
   });
 
   it('keeps going when the server is unreachable during resync', async () => {

@@ -30,7 +30,14 @@ function renderBots(s) {
     top.append(element('h3', b.name));
     card.append(top, element('div', b.onOff === null ? 'Unknown' : b.onOff ? 'On' : 'Off', 'bot-state ' + (b.onOff === null ? 'unknown' : b.onOff ? 'on' : 'off')));
     const last = b.lastResult;
-    card.append(element('p', b.pendingDirection ? `${b.pendingDirection.toUpperCase()} accepted; waiting for Bot confirmation…` : last ? `${last.message} · ${new Date(last.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}` : 'No commands from this bridge yet.', !b.pendingDirection && last && !last.ok ? 'bad' : undefined));
+    const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+    // Another device or a manual report is newer than this bridge's own last command.
+    const src = b.stateSource;
+    const elsewhere = src && src.kind !== 'bridge' && (!last || src.at > last.at) ? src : undefined;
+    const line = b.pendingDirection ? `${b.pendingDirection.toUpperCase()} accepted; waiting for Bot confirmation…`
+      : elsewhere ? `${elsewhere.kind === 'manual' ? 'Set manually' : 'Confirmed by another device'} · ${when(elsewhere.at)}`
+      : last ? `${last.message} · ${when(last.at)}` : 'No commands from this bridge yet.';
+    card.append(element('p', line, !b.pendingDirection && !elsewhere && last && !last.ok ? 'bad' : undefined));
     const bottom = element('div', undefined, 'bot-bottom');
     bottom.append(element('small', b.serverReachable ? 'Sharing server connected' : 'Sharing server unavailable'));
     const test = element('button', 'Test connection');

@@ -23,11 +23,19 @@ export interface LastResult {
   at: number;
 }
 
+/** Where the newest known ON/OFF came from. `bridge` is this bridge's own acknowledged command. */
+export interface StateSource {
+  kind: 'bridge' | 'otherDevice' | 'manual';
+  direction: Direction;
+  at: number;
+}
+
 export interface BotSnapshot {
   id: string;
   name: string;
   /** null = unknown. */
   onOff: boolean | null;
+  stateSource?: StateSource;
   lastResult?: LastResult;
   pendingDirection?: Direction;
   /** Server clock (ms) of the last time the bridge heard from the server for this Bot. */
@@ -141,15 +149,18 @@ export class Bridge {
   cancelRemove(botId: string): void { this.removing.delete(botId); this.emit(); }
 
   /** Newest of server last_confirmed, server manual state and this bridge's own acknowledged command. */
-  private computeOnOff(rt: Runtime): boolean | null {
-    const candidates: { at: number; direction: Direction }[] = [];
+  private newestState(rt: Runtime): StateSource | undefined {
+    const candidates: StateSource[] = [];
     const s = rt.status;
-    if (s?.lastConfirmed) candidates.push({ at: s.lastConfirmed.recordedMs, direction: s.lastConfirmed.direction });
-    if (s?.manual) candidates.push({ at: s.manual.recordedMs, direction: s.manual.direction });
-    if (rt.ownAck) candidates.push({ at: rt.ownAck.at, direction: rt.ownAck.direction });
-    if (!candidates.length) return null;
+    if (s?.lastConfirmed) {
+      const own = s.lastConfirmed.requestId === rt.lastFinishRequestId;
+      candidates.push({ kind: own ? 'bridge' : 'otherDevice', at: s.lastConfirmed.recordedMs, direction: s.lastConfirmed.direction });
+    }
+    if (s?.manual) candidates.push({ kind: 'manual', at: s.manual.recordedMs, direction: s.manual.direction });
+    if (rt.ownAck) candidates.push({ kind: 'bridge', at: rt.ownAck.at, direction: rt.ownAck.direction });
+    if (!candidates.length) return undefined;
     candidates.sort((a, b) => b.at - a.at);
-    return candidates[0].direction === 'on';
+    return candidates[0];
   }
 
   snapshot(): BridgeSnapshot {
@@ -160,7 +171,8 @@ export class Bridge {
       bots: [...this.runtimes.values()].map((rt) => ({
         id: rt.config.id,
         name: rt.config.name,
-        onOff: this.computeOnOff(rt),
+        onOff: (() => { const n = this.newestState(rt); return n ? n.direction === 'on' : null; })(),
+        stateSource: this.newestState(rt),
         lastResult: rt.lastResult,
         pendingDirection: rt.pendingDirection,
         serverReachable: rt.serverReachable,

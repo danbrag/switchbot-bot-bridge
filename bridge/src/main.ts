@@ -172,7 +172,11 @@ function buildMenu(rt: Runtime): Menu {
   if (!snap.bots.length) items.push({ label: 'No Bots yet', enabled: false });
   for (const b of snap.bots) {
     const state = b.onOff === null ? 'state unknown' : b.onOff ? 'On' : 'Off';
-    const last = b.lastResult
+    const src = b.stateSource;
+    const elsewhere = src && src.kind !== 'bridge' && (!b.lastResult || src.at > b.lastResult.at) ? src : undefined;
+    const last = elsewhere
+      ? `${elsewhere.kind === 'manual' ? 'set manually' : 'confirmed by another device'} ${agoText(elsewhere.at)}`
+      : b.lastResult
       ? (b.lastResult.ok ? `${b.lastResult.direction?.toUpperCase()} OK ${agoText(b.lastResult.at)}` : `failed: ${b.lastResult.message.slice(0, 50)}`)
       : 'no commands yet';
     items.push({ label: `${b.name} · ${state} · ${last}`, enabled: false });

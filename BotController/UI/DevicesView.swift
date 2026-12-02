@@ -162,7 +162,7 @@ struct LastKnownState {
                 source = "Confirmed by another device · \(time(known.date))"
             case .thisPhone:
                 source = "Bot confirmed · \(time(known.date))"
-                    + (device.lastAcknowledged?.source == .shortcut ? " · Shortcut" : "")
+                    + (device.lastAcknowledged.map { [.shortcut, .widget].contains($0.source) ? " · \($0.source.title)" : "" } ?? "")
             }
         } else {
             direction = nil

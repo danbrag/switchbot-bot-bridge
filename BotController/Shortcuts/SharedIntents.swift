@@ -85,7 +85,7 @@ struct BotCommandIntent: AppIntent, LiveActivityIntent {
         if true { throw WidgetExecutionError() }
         return .result()
         #else
-        _ = try await runAction(direction.action, id: bot.id)
+        _ = try await runAction(direction.action, id: bot.id, source: .widget)
         return .result()
         #endif
     }

@@ -1,12 +1,13 @@
 import Foundation
 
 enum CommandSource: String, Codable, Sendable {
-    case app, shortcut, simulation
+    case app, shortcut, widget, simulation
 
     var title: String {
         switch self {
         case .app: "App"
         case .shortcut: "Shortcut"
+        case .widget: "Widget"
         case .simulation: "Simulation"
         }
     }

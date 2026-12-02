@@ -12,7 +12,7 @@ private enum ShortcutFailure: LocalizedError {
 }
 
 @MainActor
-func runAction(_ action: BotAction, id: UUID) async throws -> String {
+func runAction(_ action: BotAction, id: UUID, source: CommandSource = .shortcut) async throws -> String {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--simulate") { throw TransportFault.openApp }
     #endif
@@ -21,7 +21,7 @@ func runAction(_ action: BotAction, id: UUID) async throws -> String {
     guard let coordinator = AppServices.coordinator else { throw StoreError.unavailable }
     guard let current = try store.devices().first(where: { $0.id == id }) else { throw StoreError.missingDevice }
     var possibleWrite = false
-    let result = try await coordinator.send(action, to: id, source: .shortcut,
+    let result = try await coordinator.send(action, to: id, source: source,
                                             onPossibleWrite: { possibleWrite = true },
                                             checkAccess: requireShortcutAccess)
     guard result.outcome == .acknowledged else {

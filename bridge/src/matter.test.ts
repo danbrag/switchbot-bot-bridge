@@ -25,7 +25,7 @@ describe('matter bridge', () => {
   before(async () => {
     // Memory storage: nothing touches disk, and the node is never brought online (no network).
     Environment.default.get(StorageService).configuredDriver = 'memory';
-    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3840, requireRemoteCommand: false });
+    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3840, uniqueId: 'botbridge-0123456789abcdef', requireRemoteCommand: false });
     await bridge.build([{ id: BOT, name: 'Thermostat' }]);
   });
   after(async () => { await bridge.stop(); });
@@ -95,7 +95,7 @@ describe('matter bridge refuses commands nobody sent live', () => {
 
   before(async () => {
     Environment.default.get(StorageService).configuredDriver = 'memory';
-    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3841 });
+    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3841, uniqueId: 'botbridge-fedcba9876543210' });
     await bridge.build([{ id: BOT2, name: 'Thermostat' }]);
   });
   after(async () => { await bridge.stop(); });

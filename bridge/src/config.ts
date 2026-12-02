@@ -1,5 +1,5 @@
 // JSON config in the data folder, owner-only (0600). Contains sharing codes: never log them.
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -21,7 +21,7 @@ export interface BridgeConfig {
   startAtLogin: boolean;
   /** Off until Dan turns on "Allow pressing Bots". While off, only INFO reaches a Bot. */
   allowPressing: boolean;
-  matter: { passcode: number; discriminator: number };
+  matter: { passcode: number; discriminator: number; uniqueId: string };
 }
 
 const INVALID_PASSCODES = new Set([
@@ -37,13 +37,16 @@ export function generatePasscode(): number {
 
 export const generateDiscriminator = () => randomInt(0, 4096);
 
+/** Random bridge identity, independent of the pairing secrets. */
+export const generateUniqueId = () => `botbridge-${randomBytes(8).toString('hex')}`;
+
 export function defaultConfig(): BridgeConfig {
   return {
     bots: [],
     keepAwakeOnPower: true,
     startAtLogin: true,
     allowPressing: false,
-    matter: { passcode: generatePasscode(), discriminator: generateDiscriminator() },
+    matter: { passcode: generatePasscode(), discriminator: generateDiscriminator(), uniqueId: generateUniqueId() },
   };
 }
 
@@ -94,8 +97,11 @@ export function loadConfig(dataDir: string): BridgeConfig {
     matter: {
       passcode: passcodeOk ? (m.passcode as number) : fresh.matter.passcode,
       discriminator: discOk ? (m.discriminator as number) : fresh.matter.discriminator,
+      uniqueId: typeof m.uniqueId === 'string' && /^botbridge-[0-9a-f]{16}$/.test(m.uniqueId) ? m.uniqueId : fresh.matter.uniqueId,
     },
   };
+  // Persist any value that had to be generated or repaired, so the bridge keeps one identity.
+  if (passcodeOk === false || discOk === false || config.matter.uniqueId !== m.uniqueId) saveConfig(dataDir, config);
   return config;
 }
 

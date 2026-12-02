@@ -37,6 +37,7 @@ export class Runtime {
       control: this.bridge,
       passcode: this.config.matter.passcode,
       discriminator: this.config.matter.discriminator,
+      uniqueId: this.config.matter.uniqueId,
       storagePath: join(opts.dataDir, 'matter'),
       log: opts.log,
     });

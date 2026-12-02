@@ -68,6 +68,8 @@ export interface MatterBridgeOptions {
   control: BotControl;
   passcode: number;
   discriminator: number;
+  /** Stable random identity, never derived from the passcode. */
+  uniqueId: string;
   /** Folder for Matter storage. Ignored when `environment` is given. */
   storagePath?: string;
   /** Tests pass an in-memory environment. */
@@ -122,7 +124,7 @@ export class MatterBridge {
         productLabel: 'Matter Bridge',
         productId: TEST_PRODUCT_ID,
         serialNumber: `botbridge-${this.opts.discriminator}`,
-        uniqueId: `botbridge-${this.opts.passcode}`,
+        uniqueId: this.opts.uniqueId,
       },
     });
     this.aggregator = new Endpoint(AggregatorEndpoint, { id: 'aggregator' });

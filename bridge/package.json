@@ -10,6 +10,7 @@
     "spike": "npm run build && electron dist/spike.js",
     "start:headless": "npm run build && node dist/headless.js",
     "icons": "node scripts/make-icons.mjs",
+    "icons:app": "node scripts/make-app-icons.mjs",
     "pack": "npm run build && electron-builder --dir --mac --arm64",
     "package": "npm run build && electron-builder --mac --arm64"
   },
@@ -50,6 +51,7 @@
       }
     ],
     "mac": {
+      "icon": "assets/icon.icns",
       "target": [
         {
           "target": "dir",
@@ -74,6 +76,7 @@
       }
     },
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",

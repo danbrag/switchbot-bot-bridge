@@ -61,6 +61,7 @@ function openWindow(name: 'dashboard' | 'add-bot' | 'pairing', title: string, wi
   const existing = windows.get(name);
   if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return existing; }
   const win = new BrowserWindow({
+    icon: join(__dirname, '..', 'assets', 'icon.png'),
     width, height, title, minWidth: name === 'dashboard' ? 700 : width, minHeight: name === 'dashboard' ? 600 : height,
     resizable: name === 'dashboard', minimizable: true, maximizable: name === 'dashboard', fullscreenable: false,
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
@@ -270,8 +271,11 @@ if (!app.requestSingleInstanceLock()) {
     log.info(`actuation guard: ${transport.infoOnly ? 'ON (info-only)' : 'OFF (pressing allowed)'}`);
     log.info(`config loaded: ${rt.config.bots.length} Bot(s)`);
 
-    const icon = nativeImage.createFromPath(join(__dirname, '..', 'assets', 'trayTemplate.png'));
-    icon.setTemplateImage(true);
+    const icon = nativeImage.createFromPath(join(__dirname, '..', 'assets', process.platform === 'darwin' ? 'trayTemplate.png' : 'icon.ico'));
+    if (process.platform === 'darwin') {
+      icon.setTemplateImage(true);
+      app.dock?.setIcon(join(__dirname, '..', 'assets', 'icon.png'));
+    }
     tray = new Tray(icon);
     log.info('tray created');
     rt.bridge.onChange(() => refreshMenu(rt));

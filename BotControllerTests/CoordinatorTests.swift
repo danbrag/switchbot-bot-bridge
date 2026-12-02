@@ -474,6 +474,10 @@ final class CoordinatorTests: XCTestCase {
 
         XCTAssertEqual(try SharedBotSettings.serverURL("https://EXAMPLE.COM:443/").absoluteString, "https://example.com")
         XCTAssertThrowsError(try SharedBotSettings.serverURL("http://example.com"))
+        XCTAssertEqual(try SharedBotSettings.serverURL(" Timing.Example.com/ ").absoluteString, "https://timing.example.com")
+        XCTAssertEqual(try SharedBotSettings.serverURL("timing.example.com:8443").absoluteString,
+                       "https://timing.example.com:8443")
+        XCTAssertThrowsError(try SharedBotSettings.serverURL(""))
         XCTAssertThrowsError(try SharedBotSettings.serverURL("https://user@example.com"))
         XCTAssertThrowsError(try SharedBotSettings.serverURL("https://example.com?token=hidden"))
     }

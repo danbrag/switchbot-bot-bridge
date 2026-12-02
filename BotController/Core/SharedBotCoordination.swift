@@ -7,7 +7,9 @@ struct SharedBotSettings: Codable, Equatable, Sendable {
     let credentialID: UUID
 
     static func serverURL(_ value: String) throws -> URL {
-        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A bare host like "timing.example.com" means HTTPS. An explicit http:// is still rejected below.
+        let raw = trimmed.contains("://") ? trimmed : "https://" + trimmed
         guard var parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https",
               let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil else {

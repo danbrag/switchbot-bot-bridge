@@ -1,0 +1,302 @@
+// Orchestrator and state machine. No Electron.
+//
+//   starting --(bluetooth on, status synced)--> ready
+//   ready --suspend()--> suspended --resume()--> resyncing --(bluetooth on, status synced)--> ready
+//   any waiting state --(bluetooth off)--> bluetoothOff --(bluetooth on)--> resyncing
+//
+// Commands run only in `ready`. Anything requested before sleep or while resyncing is rejected,
+// never queued, so a late Matter retransmission can never run after wake.
+import type { BleTransport } from './ble/transport';
+import type { BotConfig } from './config';
+import { Logger, nullLogger } from './log';
+import type { Direction } from './protocol';
+import { CommandFailed, SequenceDeps, abortableSleep, sendSequence } from './sequence';
+import { SharedStatus, SharingApi } from './sharing';
+
+export type BridgeState = 'starting' | 'ready' | 'suspended' | 'resyncing' | 'bluetoothOff';
+
+export interface LastResult {
+  ok: boolean;
+  message: string;
+  direction?: Direction;
+  at: number;
+}
+
+export interface BotSnapshot {
+  id: string;
+  name: string;
+  /** null = unknown. */
+  onOff: boolean | null;
+  lastResult?: LastResult;
+  /** Server clock (ms) of the last time the bridge heard from the server for this Bot. */
+  serverReachable: boolean;
+}
+
+export interface BridgeSnapshot {
+  state: BridgeState;
+  reachable: boolean;
+  bots: BotSnapshot[];
+}
+
+export interface BridgeOptions {
+  transport: BleTransport;
+  makeSharing(bot: BotConfig): SharingApi;
+  now?: () => number;
+  log?: Logger;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  refreshMs?: number;
+  presenceMs?: number;
+  bluetoothPollMs?: number;
+  /** false in tests: they drive refresh and presence by hand. */
+  startTimers?: boolean;
+}
+
+interface Runtime {
+  config: BotConfig;
+  sharing: SharingApi;
+  status?: SharedStatus;
+  ownAck?: { direction: Direction; at: number; requestId: string };
+  lastOwnWriteAt?: number;
+  /** request id of this bridge's own last finish, to recognise its own confirmation. */
+  lastFinishRequestId?: string;
+  lastResult?: LastResult;
+  serverReachable: boolean;
+}
+
+interface InFlight {
+  controller: AbortController;
+  commandWritten: boolean;
+}
+
+export class Bridge {
+  private _state: BridgeState = 'starting';
+  private readonly runtimes = new Map<string, Runtime>();
+  private readonly inflight = new Set<InFlight>();
+  private readonly listeners = new Set<() => void>();
+  private generation = 0;
+  private timers: ReturnType<typeof setInterval>[] = [];
+  private readonly now: () => number;
+  private readonly log: Logger;
+  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+
+  constructor(private readonly opts: BridgeOptions) {
+    this.now = opts.now ?? Date.now;
+    this.log = opts.log ?? nullLogger;
+    this.sleep = opts.sleep ?? abortableSleep;
+  }
+
+  get state(): BridgeState { return this._state; }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit() {
+    for (const l of this.listeners) {
+      try { l(); } catch (e) { this.log.error('listener failed', e); }
+    }
+  }
+
+  private setState(next: BridgeState) {
+    if (this._state === next) return;
+    this.log.info(`state ${this._state} -> ${next}`);
+    this._state = next;
+    this.emit();
+  }
+
+  addBot(config: BotConfig): void {
+    if (this.runtimes.has(config.id)) return;
+    this.runtimes.set(config.id, { config, sharing: this.opts.makeSharing(config), serverReachable: false });
+    this.emit();
+  }
+
+  /** Newest of server last_confirmed, server manual state and this bridge's own acknowledged command. */
+  private computeOnOff(rt: Runtime): boolean | null {
+    const candidates: { at: number; direction: Direction }[] = [];
+    const s = rt.status;
+    if (s?.lastConfirmed) candidates.push({ at: s.lastConfirmed.recordedMs, direction: s.lastConfirmed.direction });
+    if (s?.manual) candidates.push({ at: s.manual.recordedMs, direction: s.manual.direction });
+    if (rt.ownAck) candidates.push({ at: rt.ownAck.at, direction: rt.ownAck.direction });
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b.at - a.at);
+    return candidates[0].direction === 'on';
+  }
+
+  snapshot(): BridgeSnapshot {
+    return {
+      state: this._state,
+      reachable: this._state === 'ready',
+      bots: [...this.runtimes.values()].map((rt) => ({
+        id: rt.config.id,
+        name: rt.config.name,
+        onOff: this.computeOnOff(rt),
+        lastResult: rt.lastResult,
+        serverReachable: rt.serverReachable,
+      })),
+    };
+  }
+
+  /** The request id of this bridge's last finish for a Bot (for ignoring its own confirmation). */
+  lastFinishRequestId(botId: string): string | undefined {
+    return this.runtimes.get(botId)?.lastFinishRequestId;
+  }
+
+  /** True if the server's last confirmation for the Bot is another device's, not this bridge's. */
+  confirmationIsFromElsewhere(botId: string): boolean {
+    const rt = this.runtimes.get(botId);
+    const c = rt?.status?.lastConfirmed;
+    return !!c && c.requestId !== rt?.lastFinishRequestId;
+  }
+
+  // ---- lifecycle -------------------------------------------------------
+
+  async start(): Promise<void> {
+    await this.resync('starting');
+  }
+
+  /** The machine is going to sleep (or locked down). Stop accepting work immediately. */
+  suspend(): void {
+    this.generation++;
+    this.stopTimers();
+    this.cancelUnwritten();
+    this.setState('suspended');
+  }
+
+  /** The machine woke up. Stay not-ready until Bluetooth is on and status is re-synced. */
+  async resume(): Promise<void> {
+    // Also cancel here: a missed suspend event must not let a stale command run.
+    this.cancelUnwritten();
+    await this.resync('resyncing');
+  }
+
+  stop(): void {
+    this.generation++;
+    this.stopTimers();
+    this.cancelUnwritten();
+  }
+
+  /** Cancels every in-flight command whose ON/OFF write has not happened yet. A written command finishes. */
+  private cancelUnwritten() {
+    for (const c of this.inflight) if (!c.commandWritten) c.controller.abort();
+  }
+
+  private async resync(initial: 'starting' | 'resyncing'): Promise<void> {
+    const gen = ++this.generation;
+    this.stopTimers();
+    this.setState(initial);
+    // Bluetooth is only needed once there is a Bot to talk to.
+    while (this.runtimes.size > 0 && !(await this.opts.transport.isPoweredOn())) {
+      if (gen !== this.generation) return;
+      this.setState('bluetoothOff');
+      await new Promise<void>((r) => setTimeout(r, this.opts.bluetoothPollMs ?? 2000));
+      if (gen !== this.generation) return;
+    }
+    if (gen !== this.generation) return;
+    this.setState('resyncing');
+    await this.refreshAll();
+    if (gen !== this.generation) return;
+    this.setState('ready');
+    this.startTimers();
+    void this.sendPresence();
+  }
+
+  // ---- timers: status every 30 s, presence every 60 s -------------------
+
+  private startTimers() {
+    this.stopTimers();
+    if (this.opts.startTimers === false) return;
+    const t1 = setInterval(() => void this.tick(), this.opts.refreshMs ?? 30_000);
+    const t2 = setInterval(() => void this.sendPresence(), this.opts.presenceMs ?? 60_000);
+    t1.unref?.();
+    t2.unref?.();
+    this.timers = [t1, t2];
+  }
+
+  private stopTimers() {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+  }
+
+  /** Periodic work: notice Bluetooth going off, refresh status. */
+  async tick(): Promise<void> {
+    if (this._state !== 'ready') return;
+    if (this.runtimes.size > 0 && !(await this.opts.transport.isPoweredOn())) {
+      this.log.warn('Bluetooth turned off');
+      void this.resync('resyncing');
+      return;
+    }
+    await this.refreshAll();
+  }
+
+  async refreshAll(): Promise<void> {
+    await Promise.all([...this.runtimes.values()].map((rt) => this.refresh(rt)));
+    this.emit();
+  }
+
+  private async refresh(rt: Runtime): Promise<void> {
+    try {
+      rt.status = await rt.sharing.status();
+      rt.serverReachable = true;
+    } catch (e) {
+      rt.serverReachable = false;
+      this.log.warn(`status refresh failed for ${rt.config.name}:`, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async sendPresence(): Promise<void> {
+    if (this._state !== 'ready') return;
+    await Promise.all([...this.runtimes.values()].map((rt) => rt.sharing.presence().catch(() => undefined)));
+  }
+
+  // ---- commands --------------------------------------------------------
+
+  async command(botId: string, direction: Direction): Promise<void> {
+    const rt = this.runtimes.get(botId);
+    if (!rt) throw new CommandFailed('That Bot is not set up in Bot Bridge.');
+    if (this._state !== 'ready') throw new CommandFailed(this.notReadyMessage());
+    if (this.inflight.size > 0) throw new CommandFailed('Another Bot command is still running. Try again in a moment.');
+
+    const ctx: InFlight = { controller: new AbortController(), commandWritten: false };
+    this.inflight.add(ctx);
+    const deps: SequenceDeps = {
+      transport: this.opts.transport,
+      sharing: rt.sharing,
+      ready: () => this._state === 'ready',
+      lastOwnWriteAt: () => rt.lastOwnWriteAt,
+      recordOwnWrite: (_id, at) => { rt.lastOwnWriteAt = at; },
+      onCommandWrite: () => { ctx.commandWritten = true; },
+      sleep: this.sleep,
+      now: this.now,
+      signal: ctx.controller.signal,
+      log: this.log,
+    };
+    try {
+      const result = await sendSequence(deps, rt.config, direction);
+      rt.lastFinishRequestId = result.requestId;
+      rt.ownAck = { direction, at: this.now(), requestId: result.requestId };
+      rt.lastResult = { ok: true, message: `${direction.toUpperCase()} acknowledged`, direction, at: this.now() };
+      this.log.info(`${rt.config.name}: ${direction.toUpperCase()} acknowledged`);
+      this.emit();
+      void this.refresh(rt).then(() => this.emit());
+    } catch (e) {
+      const failed = e instanceof CommandFailed ? e : new CommandFailed(e instanceof Error ? e.message : String(e));
+      if (failed.requestId) rt.lastFinishRequestId = failed.requestId;
+      rt.lastResult = { ok: false, message: failed.message, direction, at: this.now() };
+      this.emit();
+      throw failed;
+    } finally {
+      this.inflight.delete(ctx);
+    }
+  }
+
+  private notReadyMessage(): string {
+    switch (this._state) {
+      case 'bluetoothOff': return 'Bluetooth is turned off on the Bot Bridge computer.';
+      case 'suspended': return 'The Bot Bridge computer is asleep.';
+      case 'starting':
+      case 'resyncing': return 'Bot Bridge is waking up. Try again in a moment.';
+      default: return 'Bot Bridge is not ready.';
+    }
+  }
+}

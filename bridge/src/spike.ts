@@ -2,7 +2,7 @@ import { app } from 'electron';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimpleBleTransport } from './ble/simpleble';
-import { decodeInfo, isBotAdvert } from './ble/transport';
+import { decode, isBotAdvert } from './protocol';
 
 const logPath = process.env.BRIDGE_LOG || join(app.getPath('temp'), 'bot-bridge-spike.log');
 writeFileSync(logPath, '');
@@ -24,12 +24,12 @@ async function main() {
   if (!bots.length) { log('RESULT no bots found'); await t.close(); return 2; }
   const best = bots[0];
   log('connecting to strongest', best.id, best.rssi);
-  const r = await t.run(best.id, Uint8Array.from([0x57, 0x02]));
+  const r = await t.run(best.id, Uint8Array.from([0x57, 0x02]), { beforeWrite() {} });
   log('timings', r.timings);
   if (r.fault) log('FAULT', r.fault);
   if (r.packet) {
     log('RAW', hex(r.packet));
-    log('DECODED', decodeInfo(r.packet) ?? 'unparsed');
+    try { log('DECODED', decode(r.packet, 'info')); } catch { log('DECODED unparsed'); }
   }
   await t.close();
   log(r.packet && !r.fault ? 'RESULT PASS' : 'RESULT FAIL');

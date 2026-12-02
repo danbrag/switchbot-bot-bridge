@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
+<title>Bot Bridge pairing code</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<h1>Pair Bot Bridge</h1>
+<div class="center">
+  <img id="qr" alt="Matter pairing QR code" width="240" height="240">
+  <p class="muted">Or enter this code manually</p>
+  <div id="manual">…</div>
+  <p id="state" class="muted"></p>
+</div>
+<h2>Instructions</h2>
+<ol>
+  <li><b>Apple Home first:</b> Home app, Add Accessory, scan this QR code (or choose More Options and enter the code).</li>
+  <li><b>Google Home and Alexa:</b> in Apple Home open the Bot Bridge accessory settings, choose Turn On Pairing Mode, then use the code it shows in the Google Home or Alexa app.</li>
+  <li>If a new pairing window is open here, you can instead use this QR code or code again in Google Home or Alexa.</li>
+</ol>
+<p class="muted">The Matter test certificate prompt is expected. Choose Add Anyway.</p>
+<script src="pairing.js"></script>
+</body></html>

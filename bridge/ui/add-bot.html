@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Add Bot</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<h1>Add a Bot</h1>
+
+<h2>1. Sharing code</h2>
+<textarea id="code" placeholder="Paste the sharing code (starts with bot-controller-v1:)" spellcheck="false"></textarea>
+<div class="row"><button id="verify">Check code</button><span id="verifyMsg" class="msg grow"></span></div>
+
+<h2>2. Nearby Bot</h2>
+<div class="row"><button id="scan">Scan (6 s)</button><span id="scanMsg" class="msg grow muted">Stand the Bot within a few metres of this computer.</span></div>
+<div id="bots" class="list" hidden></div>
+
+<h2>3. Settings</h2>
+<div class="row"><label class="grow">Name<input id="name" maxlength="40" placeholder="Thermostat"></label></div>
+<div class="row">
+  <label class="grow">Wake tap<select id="tap"><option value="">None</option><option value="off">OFF</option><option value="press">PRESS</option></select></label>
+  <label style="width:110px">Delay (s)<input id="delay" type="number" min="1" max="10" value="4"></label>
+</div>
+<p class="muted">A wake tap is one extra tap sent first when the Bot has been idle, to wake the thermostat screen. Then Bot Bridge waits for the delay before the real ON or OFF.</p>
+
+<div class="row">
+  <button id="test" disabled>Test connection</button>
+  <span class="grow muted">Reads Bot info only. Nothing is pressed.</span>
+  <button id="save" class="primary" disabled>Save</button>
+</div>
+<div id="msg" class="msg"></div>
+<script src="add-bot.js"></script>
+</body></html>

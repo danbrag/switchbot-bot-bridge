@@ -1,0 +1,23 @@
+:root { color-scheme: light dark; --bg: #f5f5f7; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --card: #fff; --accent: #0a7aff; --ok: #1a7f37; --bad: #c62828; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1e1e1e; --fg: #f5f5f7; --muted: #98989d; --line: #3a3a3c; --card: #2a2a2c; --accent: #4da3ff; --ok: #5fd07a; --bad: #ff6b6b; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 20px; background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+h1 { font-size: 17px; margin: 0 0 14px; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+textarea, input, select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; }
+textarea { height: 64px; resize: none; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+button { padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.row > * { flex: none; } .row > .grow { flex: 1; }
+.msg { margin-top: 6px; min-height: 18px; } .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+.list { border: 1px solid var(--line); border-radius: 6px; background: var(--card); max-height: 130px; overflow: auto; }
+.list label { display: flex; gap: 8px; padding: 6px 9px; border-bottom: 1px solid var(--line); align-items: center; }
+.list label:last-child { border-bottom: 0; }
+.list .sig { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.center { text-align: center; }
+#qr { width: 240px; height: 240px; background: #fff; border-radius: 8px; padding: 8px; image-rendering: pixelated; }
+#manual { font: 600 22px ui-monospace, Menlo, monospace; letter-spacing: .06em; }
+ol { padding-left: 20px; margin: 6px 0; } li { margin: 5px 0; }

@@ -1,41 +1,94 @@
 {
   "name": "bot-bridge",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "Bot Bridge BLE feasibility spike",
-  "main": "dist/spike.js",
+  "description": "Bot Bridge: a Matter bridge that lets Apple Home, Google Home and Alexa turn a SwitchBot Bot ON/OFF over Bluetooth",
+  "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p .",
-    "spike": "npm run build && electron .",
-    "pack": "npm run build && electron-builder --dir --mac --arm64"
+    "test": "tsc -p . && node --test --test-timeout=60000 \"dist/**/*.test.js\"",
+    "spike": "npm run build && electron dist/spike.js",
+    "start:headless": "npm run build && node dist/headless.js",
+    "icons": "node scripts/make-icons.mjs",
+    "pack": "npm run build && electron-builder --dir --mac --arm64",
+    "package": "npm run build && electron-builder --mac --arm64"
   },
   "dependencies": {
+    "@matter/main": "^0.18.1",
+    "qrcode": "^1.5.4",
     "simplejsble": "^1.4.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "build": {
-    "appId": "local.botbridge.spike",
-    "productName": "Bot Bridge Spike",
+    "appId": "local.botbridge",
+    "productName": "Bot Bridge",
     "directories": {
       "output": "release"
     },
     "files": [
-      "dist/**",
-      "package.json"
+      "dist/**/*",
+      "ui/**/*",
+      "assets/**/*",
+      "package.json",
+      "!dist/**/*.test.js",
+      "!dist/testing.js"
     ],
     "asarUnpack": [
       "**/*.node"
     ],
-    "mac": {
-      "target": "dir",
-      "extendInfo": {
-        "NSBluetoothAlwaysUsageDescription": "Bot Bridge uses Bluetooth to talk to your SwitchBot Bot."
+    "extraResources": [
+      {
+        "from": "node_modules/simplejsble/LICENSE.md",
+        "to": "licenses/SimpleBLE-LICENSE.md"
       }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "files": [
+        "!**/node_modules/simplejsble/prebuilds/{linux-x64,linux-arm64,win32-x64,win32-arm64,darwin-x64}/**"
+      ],
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "Bot Bridge uses Bluetooth to send ON and OFF to your SwitchBot Bots.",
+        "LSUIElement": true
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "files": [
+        "!**/node_modules/simplejsble/prebuilds/{linux-x64,linux-arm64,win32-arm64,darwin-x64,darwin-arm64}/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
     }
   }
 }

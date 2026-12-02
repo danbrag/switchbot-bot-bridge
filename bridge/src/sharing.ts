@@ -72,6 +72,7 @@ export interface SharedStatus {
   lastConfirmed: Confirmation | null;
   bridgeSeenMs: number | null;
 }
+export interface WatchReply { cursor: string; status: SharedStatus }
 
 /** What the sequence and the bridge need from the server. Faked in tests. */
 export interface SharingApi {
@@ -80,6 +81,8 @@ export interface SharingApi {
   finish(lease: Lease, possibleWrite: boolean, direction?: Direction): Promise<void>;
   status(): Promise<SharedStatus>;
   presence(): Promise<void>;
+  /** null means an older server without the watch endpoint. */
+  watch?(cursor: string | null, signal: AbortSignal): Promise<WatchReply | null>;
 }
 
 export interface FetchResponse { status: number; text(): Promise<string> }
@@ -112,7 +115,7 @@ export class SharingClient implements SharingApi {
     this.timeoutMs = options.timeoutMs ?? 4000;
   }
 
-  private async post(op: string, body: unknown, expected: number): Promise<string> {
+  private async post(op: string, body: unknown, expected: number, signal?: AbortSignal): Promise<string> {
     const url = `${this.enrollment.server}/v1/bots/${this.enrollment.id}/${op}`;
     let res: FetchResponse;
     let text: string;
@@ -122,7 +125,7 @@ export class SharingClient implements SharingApi {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.enrollment.token}` },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(this.timeoutMs),
       });
       text = await res.text();
     } catch {
@@ -130,6 +133,7 @@ export class SharingClient implements SharingApi {
     }
     if (text.length > 4096) throw new SharingError('unavailable');
     if (res.status === expected) return text;
+    if (op === 'watch' && res.status === 404) return '';
     if (res.status === 401 || res.status === 403) throw new SharingError('rejected');
     if (res.status === 409) throw new SharingError(op === 'claim' ? 'busy' : 'expired');
     throw new SharingError('unavailable');
@@ -170,6 +174,21 @@ export class SharingClient implements SharingApi {
 
   async status(): Promise<SharedStatus> {
     const text = await this.post('status', {}, 200);
+    return this.parseStatus(text);
+  }
+
+  async watch(cursor: string | null, signal: AbortSignal): Promise<WatchReply | null> {
+    const text = await this.post('watch', { cursor }, 200, signal);
+    if (!text) return null;
+    let parsed: { cursor?: unknown };
+    try { parsed = JSON.parse(text); } catch { throw new SharingError('unavailable'); }
+    if (!parsed || typeof parsed.cursor !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.cursor)) {
+      throw new SharingError('unavailable');
+    }
+    return { cursor: parsed.cursor, status: this.parseStatus(text) };
+  }
+
+  private parseStatus(text: string): SharedStatus {
     let p: Record<string, unknown>;
     try {
       const v = JSON.parse(text);

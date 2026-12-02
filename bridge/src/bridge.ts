@@ -12,6 +12,7 @@ import { Logger, nullLogger } from './log';
 import type { Direction } from './protocol';
 import { CommandFailed, SequenceDeps, abortableSleep, sendSequence } from './sequence';
 import { SharedStatus, SharingApi } from './sharing';
+import { watchStatus } from './watch';
 
 export type BridgeState = 'starting' | 'ready' | 'suspended' | 'resyncing' | 'bluetoothOff';
 
@@ -51,6 +52,7 @@ export interface BridgeOptions {
   bluetoothPollMs?: number;
   /** false in tests: they drive refresh and presence by hand. */
   startTimers?: boolean;
+  startWatching?: boolean;
 }
 
 interface Runtime {
@@ -64,6 +66,7 @@ interface Runtime {
   lastResult?: LastResult;
   pendingDirection?: Direction;
   serverReachable: boolean;
+  watchController?: AbortController;
 }
 
 interface InFlight {
@@ -114,7 +117,9 @@ export class Bridge {
 
   addBot(config: BotConfig): void {
     if (this.runtimes.has(config.id)) return;
-    this.runtimes.set(config.id, { config, sharing: this.opts.makeSharing(config), serverReachable: false });
+    const rt: Runtime = { config, sharing: this.opts.makeSharing(config), serverReachable: false };
+    this.runtimes.set(config.id, rt);
+    if (this._state === 'ready') this.startWatch(rt);
     this.emit();
   }
 
@@ -127,6 +132,7 @@ export class Bridge {
   }
 
   finishRemove(botId: string): void {
+    this.runtimes.get(botId)?.watchController?.abort();
     this.runtimes.delete(botId);
     this.removing.delete(botId);
     this.emit();
@@ -223,6 +229,7 @@ export class Bridge {
     if (gen !== this.generation) return;
     this.setState('ready');
     this.startTimers();
+    for (const rt of this.runtimes.values()) this.startWatch(rt);
     void this.sendPresence();
   }
 
@@ -239,6 +246,10 @@ export class Bridge {
   }
 
   private stopTimers() {
+    for (const rt of this.runtimes.values()) {
+      rt.watchController?.abort();
+      rt.watchController = undefined;
+    }
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
   }
@@ -261,12 +272,36 @@ export class Bridge {
 
   private async refresh(rt: Runtime): Promise<void> {
     try {
-      rt.status = await rt.sharing.status();
+      const status = await rt.sharing.status();
+      if (this.runtimes.get(rt.config.id) !== rt) return;
+      this.applyStatus(rt, status);
       rt.serverReachable = true;
     } catch (e) {
       rt.serverReachable = false;
       this.log.warn(`status refresh failed for ${rt.config.name}:`, e instanceof Error ? e.message : String(e));
     }
+  }
+
+  private applyStatus(rt: Runtime, incoming: SharedStatus): void {
+    const old = rt.status;
+    // Poll and watch responses may cross in transit. Never regress known state.
+    const manual = !old?.manual || (incoming.manual && incoming.manual.recordedMs >= old.manual.recordedMs)
+      ? incoming.manual : old.manual;
+    const lastConfirmed = !old?.lastConfirmed || (incoming.lastConfirmed && incoming.lastConfirmed.recordedMs >= old.lastConfirmed.recordedMs)
+      ? incoming.lastConfirmed : old.lastConfirmed;
+    rt.status = { manual, lastConfirmed, bridgeSeenMs: Math.max(old?.bridgeSeenMs ?? 0, incoming.bridgeSeenMs ?? 0) || null };
+  }
+
+  private startWatch(rt: Runtime): void {
+    if (!(this.opts.startWatching ?? this.opts.startTimers !== false) || !rt.sharing.watch || rt.watchController) return;
+    const controller = new AbortController();
+    rt.watchController = controller;
+    void watchStatus(rt.sharing.watch.bind(rt.sharing), controller.signal, (status) => {
+      if (this._state !== 'ready' || this.runtimes.get(rt.config.id) !== rt) return;
+      this.applyStatus(rt, status);
+      rt.serverReachable = true;
+      this.emit();
+    }).catch(() => this.log.warn('State subscription stopped; periodic refresh remains active.'));
   }
 
   async sendPresence(): Promise<void> {

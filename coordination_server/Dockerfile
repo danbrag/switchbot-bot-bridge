@@ -10,4 +10,4 @@ COPY api.py /app/coordination_server/api.py
 VOLUME ["/data"]
 USER 10001:10001
 EXPOSE 8789
-CMD ["gunicorn", "--bind=0.0.0.0:8789", "--workers=2", "--preload", "--forwarded-allow-ips=*", "--forwarder-headers=", "coordination_server.api:from_environment()"]
+CMD ["gunicorn", "--bind=0.0.0.0:8789", "--workers=2", "--worker-class=gthread", "--threads=16", "--timeout=60", "--preload", "--forwarded-allow-ips=*", "--forwarder-headers=", "coordination_server.api:from_environment()"]

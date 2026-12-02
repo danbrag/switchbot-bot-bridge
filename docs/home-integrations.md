@@ -4,7 +4,7 @@ Bot Bridge runs on a computer near your Bluetooth SwitchBot Bots. It exposes eac
 
 ## Management window
 
-Open **Bot Bridge** normally, or choose **Open Bot Bridge…** in its menu-bar/system-tray menu. The dashboard shows each Bot's last known On/Off state, latest command result, and sharing-server connection. It also provides **Add Bot…**, **Show pairing code…**, **Open logs**, and the pressing, keep-awake, and login settings. It refreshes automatically.
+Open **Bot Bridge** normally, or choose **Open Bot Bridge…** in its menu-bar/system-tray menu. The dashboard shows each Bot's last known On/Off state, latest command result, and sharing-server connection. It also provides **Add Bot…**, **Show pairing code…**, **Open logs**, and the pressing, keep-awake, and login settings. It refreshes automatically. With a 0.6.0 or newer sharing server, a state confirmed on an iPhone reaches the bridge, and your home apps, within about a second through a read-only long-poll watch. The bridge also polls every 30 seconds, and with an older server it relies on that poll alone. See [Shared command timing](shared-command-timing.md).
 
 On macOS the Dock icon appears while a window is open, including Add Bot and pairing windows. Closing the last window hides the Dock icon and keeps the bridge running in the menu bar. Clicking the Dock icon or opening the app again brings back the dashboard. Quitting the app stops voice control.
 

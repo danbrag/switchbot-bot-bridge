@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { FakeTransport, OFF_HEX, ON_HEX } from './ble/fake';
 import { Bridge } from './bridge';
 import { CommandFailed } from './sequence';
+import { SharedStatus, WatchReply } from './sharing';
 import { BOT, FakeSharing, ManualSleep } from './testing';
 
 let transport: FakeTransport;
@@ -333,5 +334,92 @@ describe('bridge state publishing', () => {
     transport.powered = false;
     await empty.start();
     assert.equal(empty.state, 'ready');
+  });
+});
+
+/** A FakeSharing whose watch() waits until the test pushes a reply, and honours abort. */
+class WatchingSharing extends FakeSharing {
+  cursors: Array<string | null> = [];
+  aborted = 0;
+  private waiter?: (r: WatchReply | null) => void;
+  async watch(cursor: string | null, signal: AbortSignal): Promise<WatchReply | null> {
+    this.cursors.push(cursor);
+    return new Promise((resolve, reject) => {
+      this.waiter = resolve;
+      signal.addEventListener('abort', () => { this.aborted++; reject(new Error('aborted')); }, { once: true });
+    });
+  }
+  async waiting(count: number) { while (this.cursors.length < count) await new Promise((r) => setImmediate(r)); }
+  push(status: SharedStatus) { this.waiter?.({ cursor: 'c'.repeat(64), status }); }
+}
+
+describe('bridge server watch', () => {
+  let ws: WatchingSharing;
+  let b: Bridge;
+  const confirmed = (recordedMs: number, direction: 'on' | 'off'): SharedStatus =>
+    ({ manual: null, lastConfirmed: { direction, recordedMs, requestId: `r${recordedMs}` }, bridgeSeenMs: null });
+
+  beforeEach(() => {
+    ws = new WatchingSharing();
+    b = new Bridge({
+      transport: new FakeTransport(), makeSharing: () => ws, sleep: new ManualSleep().sleep, now: () => 1_000_000,
+      startTimers: false, startWatching: true, bluetoothPollMs: 5,
+    });
+    b.addBot(BOT);
+  });
+
+  it('does not watch before ready or when not opted in', async () => {
+    assert.equal(ws.cursors.length, 0);
+    const quiet = new WatchingSharing();
+    const q = new Bridge({ transport: new FakeTransport(), makeSharing: () => quiet, startTimers: false });
+    q.addBot(BOT);
+    await q.start();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(quiet.cursors.length, 0);
+    q.stop();
+  });
+
+  it('a newer confirmation updates the snapshot and notifies listeners', async () => {
+    ws.statusValue = confirmed(100, 'off');
+    await b.start();
+    await ws.waiting(1);
+    assert.equal(b.snapshot().bots[0].onOff, false);
+    let changes = 0;
+    b.onChange(() => changes++);
+    ws.push(confirmed(200, 'on'));
+    await ws.waiting(2);
+    assert.equal(b.snapshot().bots[0].onOff, true);
+    assert.ok(changes >= 1);
+    assert.equal(ws.cursors[1], 'c'.repeat(64)); // the loop passes the cursor it received
+    b.stop();
+  });
+
+  it('an older reply does not regress state', async () => {
+    ws.statusValue = {
+      manual: { id: 'm', direction: 'off', recordedMs: 300 },
+      lastConfirmed: { direction: 'on', recordedMs: 200, requestId: 'x' }, bridgeSeenMs: 50,
+    };
+    await b.start();
+    await ws.waiting(1);
+    ws.push({ manual: null, lastConfirmed: { direction: 'on', recordedMs: 100, requestId: 'old' }, bridgeSeenMs: 10 });
+    await ws.waiting(2);
+    assert.equal(b.snapshot().bots[0].onOff, false); // manual 300 still newest
+    b.stop();
+  });
+
+  it('stops watching on suspend and after removal, and resumes after resume', async () => {
+    await b.start();
+    await ws.waiting(1);
+    b.suspend();
+    assert.equal(ws.aborted, 1);
+    await b.resume();
+    await ws.waiting(2);
+    b.beginRemove(BOT.id);
+    b.finishRemove(BOT.id);
+    assert.equal(ws.aborted, 2);
+    const calls = ws.cursors.length;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(ws.cursors.length, calls);
+    b.stop();
   });
 });

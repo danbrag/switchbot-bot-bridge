@@ -139,3 +139,55 @@ describe('SharingClient status mapping', () => {
     assert.equal(await kind(() => h.client.verify()), 'unavailable');
   });
 });
+
+describe('SharingClient watch', () => {
+  const CURSOR = 'ab'.repeat(32);
+  const statusBody = { manual_state: { id: 'm1', direction: 'on', recorded_ms: 5 },
+    last_confirmed: { direction: 'off', recorded_ms: 9, request_id: 'r1' }, bridge_seen_ms: 7 };
+
+  it('posts the cursor to /watch and parses status plus cursor', async () => {
+    const h = harness(() => ({ status: 200, body: JSON.stringify({ ...statusBody, cursor: CURSOR }) }));
+    const reply = await h.client.watch(null, new AbortController().signal);
+    assert.equal(h.seen[0].url, `https://timing.example.com/v1/bots/${ID}/watch`);
+    assert.deepEqual(h.seen[0].body, { cursor: null });
+    assert.equal(h.seen[0].auth, `Bearer ${TOKEN}`);
+    assert.equal(h.seen[0].redirect, 'error');
+    assert.equal(reply?.cursor, CURSOR);
+    assert.deepEqual(reply?.status, {
+      manual: { id: 'm1', direction: 'on', recordedMs: 5 },
+      lastConfirmed: { direction: 'off', recordedMs: 9, requestId: 'r1' },
+      bridgeSeenMs: 7,
+    });
+    await h.client.watch(CURSOR, new AbortController().signal);
+    assert.deepEqual(h.seen[1].body, { cursor: CURSOR });
+  });
+
+  it('rejects a missing or malformed cursor', async () => {
+    for (const cursor of [undefined, 'xyz', 'AB'.repeat(32), 5, null]) {
+      const h = harness(() => ({ status: 200, body: JSON.stringify({ ...statusBody, cursor }) }));
+      await assert.rejects(h.client.watch(null, new AbortController().signal), (e: SharingError) => e.kind === 'unavailable');
+    }
+  });
+
+  it('treats 404 as an older server and 401 as rejected', async () => {
+    const old = harness(() => ({ status: 404 }));
+    assert.equal(await old.client.watch(null, new AbortController().signal), null);
+    const bad = harness(() => ({ status: 401 }));
+    await assert.rejects(bad.client.watch(null, new AbortController().signal), (e: SharingError) => e.kind === 'rejected');
+    const busy = harness(() => ({ status: 503 }));
+    await assert.rejects(busy.client.watch(null, new AbortController().signal), (e: SharingError) => e.kind === 'unavailable');
+  });
+
+  it('an abort rejects the request and status() still parses without a cursor', async () => {
+    const controller = new AbortController();
+    const fetch: FetchLike = (_url, init) => new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const client = new SharingClient(decodeEnrollment(code(enroll)), { fetch });
+    const p = client.watch(null, controller.signal);
+    controller.abort();
+    await assert.rejects(p, SharingError);
+    const h = harness(() => ({ status: 200, body: JSON.stringify({ ...statusBody, cursor: CURSOR }) }));
+    assert.equal((await h.client.status()).bridgeSeenMs, 7);
+  });
+});

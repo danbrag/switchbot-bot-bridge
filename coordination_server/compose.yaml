@@ -1,6 +1,6 @@
 services:
   timing:
-    image: bot-controller-timing:${BOT_TIMING_TAG:-0.5.0-amd64}
+    image: bot-controller-timing:${BOT_TIMING_TAG:-0.6.0-amd64}
     pull_policy: never
     init: true
     restart: unless-stopped

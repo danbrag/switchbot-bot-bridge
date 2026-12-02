@@ -110,6 +110,15 @@ After someone changes the thermostat by hand, tap **Set state** on the Bot's hom
 
 The card's **Last known state** shows the newest of the last Bot confirmation and the last manual entry, with its source ("Bot confirmed" or "Set manually"). The last real Bot acknowledgment stays in history and in Details. A manual report sends zero BLE commands. If the server rejects it or the request fails, the app keeps the previous record. **Refresh from other iPhones** recovers a report the server received when its reply was lost. Motor actions from other apps and touches you have yet to record remain outside the timer.
 
+## Live state push to Bot Bridge (server 0.6.0)
+
+Bot Bridge asks the server to watch each shared Bot: it POSTs `/v1/bots/<id>/watch` with `{"cursor": null}` or the 64-character hex `cursor` from its previous reply. The server checks the Bot's manual state and last Bot confirmation about four times a second. It answers as soon as their SHA-256 hash differs from the supplied cursor, or after 20 seconds with the unchanged state. The reply is the usual status JSON plus the new `cursor`, so an iPhone's ON/OFF confirmation reaches the Bridge, and Apple Home, Google Home and Alexa, within about a second instead of the next 30-second poll. Presence updates do not wake a watch.
+
+- The watch is read-only. It needs the same Bot bearer token, never reserves the Bot, and can never trigger a Bot command. A bad token returns 401 and a malformed body returns 400, both before any waiting.
+- Each server process admits 8 concurrent watches and answers 503 `watch_capacity` beyond that. Gunicorn now runs 2 workers with 16 threads each (`gthread`, 60-second timeout), leaving threads free for commands and health checks. No database transaction is held while waiting.
+- The Bridge keeps its 30-second status poll as a fallback, applies only newer state (it never regresses), stops watching while the computer sleeps, and retries after errors with a 1 s to 30 s backoff.
+- Compatibility: older Bridges never call `/watch` and keep working with a 0.6.0 server. The new Bridge treats a 404 from an older server as "no push available", relies on its poll, and retries the watch every 60 seconds, so updating the server later needs no Bridge restart.
+
 ## Behavior and failure handling
 
 - The server validates a Bot-scoped bearer token on every request. The client validates HTTPS, rejects redirects, and stores the token in the phone’s Keychain. An enrollment check has no actuation side effect.

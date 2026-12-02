@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import sys
 import time
+import threading
 from contextlib import closing
 from http import HTTPStatus
 from urllib.parse import urlsplit
@@ -20,7 +21,11 @@ from uuid import UUID, uuid4
 
 LEASE_MS = 90_000
 IDLE_MS = 45_000
-ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status|presence)")
+ROUTE = re.compile(r"/v1/bots/([0-9a-f-]{36})/(claim|finish|verify|manual|status|presence|watch)")
+WATCH_SECONDS = 20
+WATCH_INTERVAL = 0.25
+# With 16 gthread workers per process, leave at least 8 free for commands/health.
+WATCH_SLOTS = 8
 SETUP_ROUTE = re.compile(r"/v1/bots/(create|setup-check)")
 LOGIN_ROUTE = "/v1/bots/login"
 LOGIN_FAILURES = 5
@@ -288,7 +293,8 @@ def respond(start_response, status, body=None):
     return [] if payload is None else [payload]
 
 
-def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=None):
+def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=None,
+               watch_seconds=WATCH_SECONDS, watch_interval=WATCH_INTERVAL, watch_slots=WATCH_SLOTS):
     if len(key) != 32:
         raise ValueError("The server key must contain 32 random bytes")
     if enrollment_key is not None and len(enrollment_key) != 32:
@@ -296,6 +302,24 @@ def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=N
     if password_hash is not None and not valid_password_hash(password_hash):
         raise ValueError("The server password hash must come from the hash-password command")
     reservations = Reservations(db_path, clock_ms)
+    watchers = threading.BoundedSemaphore(watch_slots)
+
+    def watch(bot_id, cursor, start_response):
+        # No SQLite transaction or process-local notification is held while waiting.
+        # Checking the DB also observes writes from other Gunicorn workers.
+        if not watchers.acquire(blocking=False):
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "watch_capacity")
+        try:
+            deadline = time.monotonic() + watch_seconds
+            while True:
+                status = reservations.manual_status(bot_id)
+                state = {k: status[k] for k in ("manual_state", "last_confirmed")}
+                current = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+                if cursor != current or time.monotonic() >= deadline:
+                    return respond(start_response, HTTPStatus.OK, dict(status, cursor=current))
+                time.sleep(min(watch_interval, max(0, deadline - time.monotonic())))
+        finally:
+            watchers.release()
 
     def login(environ, start_response):
         # Password sign-in hands out the same setup token as a setup code, so it needs both settings.
@@ -348,6 +372,11 @@ def create_app(db_path, key, clock_ms=None, enrollment_key=None, password_hash=N
                 raise APIError(HTTPStatus.UNAUTHORIZED, "unauthorized")
 
             body = read_body(environ)
+            if operation == "watch":
+                if set(body) != {"cursor"} or (body["cursor"] is not None and
+                    (not isinstance(body["cursor"], str) or not re.fullmatch(r"[0-9a-f]{64}", body["cursor"]))):
+                    raise ValueError("Expected a watch cursor or null")
+                return watch(bot_id, body["cursor"], start_response)
             if operation in ("verify", "presence"):
                 if body:
                     raise ValueError("Unexpected field")

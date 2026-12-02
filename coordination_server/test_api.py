@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -386,6 +387,110 @@ class PasswordLoginTests(unittest.TestCase):
         app = create_app(self.db, self.key, enrollment_key=self.enrollment_key, password_hash=value)
         self.assertEqual(self.login(self.password, app=app)[0], 200)
         self.assertNotEqual(run("short\n").returncode, 0)
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = 1_000_000
+        self.key = bytes(range(32))
+        self.bot = str(uuid4())
+        self.db = Path(self.tmp.name) / "coordination.sqlite"
+        self.token = token_for(self.key, self.bot)
+        self.app = self.make_app()
+
+    def make_app(self, **options):
+        options = {"watch_seconds": 0.4, "watch_interval": 0.02, **options}
+        return create_app(self.db, self.key, lambda: self.now, **options)
+
+    def watch(self, cursor, *, app=None, token=None, body=None):
+        payload = json.dumps({"cursor": cursor} if body is None else body).encode()
+        return call(app or self.app, f"/v1/bots/{self.bot}/watch", token=self.token if token is None else token,
+                    body=payload)
+
+    def manual(self, direction="on"):
+        return call(self.app, f"/v1/bots/{self.bot}/manual", token=self.token,
+                    body=json.dumps({"request_id": str(uuid4()), "direction": direction}).encode())
+
+    def test_null_cursor_returns_immediately_with_a_cursor(self):
+        started = time.monotonic()
+        status, reply = self.watch(None)
+        self.assertEqual(status, 200)
+        self.assertLess(time.monotonic() - started, 0.3)
+        self.assertRegex(reply["cursor"], r"^[0-9a-f]{64}$")
+        self.assertIsNone(reply["manual_state"])
+        self.assertIsNone(reply["last_confirmed"])
+        self.assertIn("bridge_seen_ms", reply)
+
+    def test_unchanged_cursor_waits_for_the_deadline(self):
+        cursor = self.watch(None)[1]["cursor"]
+        started = time.monotonic()
+        status, reply = self.watch(cursor)
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(time.monotonic() - started, 0.35)
+        self.assertEqual(reply["cursor"], cursor)
+
+    def test_presence_alone_does_not_wake_a_watch(self):
+        cursor = self.watch(None)[1]["cursor"]
+        call(self.app, f"/v1/bots/{self.bot}/presence", token=self.token)
+        self.assertEqual(self.watch(cursor)[1]["cursor"], cursor)
+
+    def test_a_change_from_another_thread_returns_early(self):
+        app = self.make_app(watch_seconds=5)
+        cursor = self.watch(None, app=app)[1]["cursor"]
+
+        def change():
+            time.sleep(0.15)
+            return self.manual("off")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(change)
+            started = time.monotonic()
+            status, reply = self.watch(cursor, app=app)
+            elapsed = time.monotonic() - started
+            self.assertEqual(future.result()[0], 200)
+        self.assertEqual(status, 200)
+        self.assertLess(elapsed, 2)
+        self.assertNotEqual(reply["cursor"], cursor)
+        self.assertEqual(reply["manual_state"]["direction"], "off")
+
+    def test_confirmation_changes_the_cursor(self):
+        cursor = self.watch(None)[1]["cursor"]
+        request_id = str(uuid4())
+        self.assertEqual(call(self.app, f"/v1/bots/{self.bot}/claim", token=self.token,
+                              body=json.dumps({"request_id": request_id}).encode())[0], 200)
+        call(self.app, f"/v1/bots/{self.bot}/finish", token=self.token,
+             body=json.dumps({"request_id": request_id, "possible_write": True, "direction": "on"}).encode())
+        reply = self.watch(cursor)[1]
+        self.assertNotEqual(reply["cursor"], cursor)
+        self.assertEqual(reply["last_confirmed"]["direction"], "on")
+
+    def test_invalid_bodies_are_rejected(self):
+        for body in ({}, {"cursor": 5}, {"cursor": "abc"}, {"cursor": "A" * 64}, {"cursor": None, "x": 1}):
+            self.assertEqual(self.watch(None, body=body)[0], 400, body)
+
+    def test_bad_token_is_rejected_before_waiting(self):
+        started = time.monotonic()
+        self.assertEqual(self.watch(None, token="wrong")[0], 401)
+        self.assertEqual(self.watch("0" * 64, token="wrong")[0], 401)
+        self.assertLess(time.monotonic() - started, 0.3)
+
+    def test_capacity_is_bounded_and_released(self):
+        self.assertEqual(self.watch(None, app=self.make_app(watch_slots=0)), (503, {"error": "watch_capacity"}))
+        app = self.make_app(watch_slots=1, watch_seconds=0.5)
+        cursor = self.watch(None, app=app)[1]["cursor"]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            held = pool.submit(self.watch, cursor, app=app)
+            time.sleep(0.15)
+            self.assertEqual(self.watch(cursor, app=app)[0], 503)
+            self.assertEqual(held.result()[0], 200)
+        self.assertEqual(self.watch(None, app=app)[0], 200)
+
+    def test_unknown_bot_behaves_like_status(self):
+        status, reply = self.watch(None)
+        self.assertEqual(status, 200)
+        self.assertEqual({k: reply[k] for k in ("manual_state", "last_confirmed", "bridge_seen_ms")},
+                         call(self.app, f"/v1/bots/{self.bot}/status", token=self.token)[1])
 
 
 if __name__ == "__main__":

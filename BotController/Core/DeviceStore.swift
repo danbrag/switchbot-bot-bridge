@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if !BOT_WIDGET_EXTENSION
+import WidgetKit
+#endif
 
 enum StoreError: LocalizedError {
     case busy, missingDevice, duplicateDevice, duplicateSharedBot, emptyName, invalidAttempt, unavailable, io, historyBusy, saveResult
@@ -50,26 +53,80 @@ struct DeviceStore: Sendable {
     static func live() throws -> Self {
         let manager = FileManager.default
         let group = Bundle.main.object(forInfoDictionaryKey: "BotControllerAppGroup") as? String ?? ""
-        #if targetEnvironment(simulator)
-        let root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        #else
-        let root: URL
+        let appSupport = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "BotController", directoryHint: .isDirectory)
+        var legacy: URL?
+        let directory: URL
         if group.isEmpty {
-            root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            directory = appSupport
+        } else if let shared = manager.containerURL(forSecurityApplicationGroupIdentifier: group) {
+            directory = shared.appending(path: "BotController", directoryHint: .isDirectory)
+            legacy = appSupport
         } else {
-            guard let shared = manager.containerURL(forSecurityApplicationGroupIdentifier: group) else {
-                throw StoreError.unavailable
-            }
-            root = shared
+            #if targetEnvironment(simulator)
+            // Unsigned simulator builds have no group container.
+            directory = appSupport
+            #else
+            throw StoreError.unavailable
+            #endif
         }
+        try prepareDirectory(directory)
+        #if !BOT_WIDGET_EXTENSION
+        // The extension's own application support is never the legacy location.
+        if let legacy { try migrateLegacyStore(from: legacy, to: directory) }
         #endif
-        var directory = root.appending(path: "BotController", directoryHint: .isDirectory)
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true,
-                                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return Self(directory: directory)
+    }
+
+    private static func prepareDirectory(_ url: URL) throws {
+        var url = url
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
+                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try directory.setResourceValues(values)
-        return Self(directory: directory)
+        try url.setResourceValues(values)
+    }
+
+    private static func lease(_ url: URL) throws -> FileLease {
+        // A peer holds this only for one atomic replacement.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        repeat {
+            if let lease = try FileLease(url) { return lease }
+            Thread.sleep(forTimeInterval: 0.01)
+        } while clock.now < deadline
+        throw StoreError.historyBusy
+    }
+
+    /// One-time move of the app-private store into the App Group directory. The group file is never
+    /// overwritten, the legacy file is kept as `devices.json.migrated`, and a crash at any point either
+    /// leaves the legacy file in place or leaves a complete group file that makes the next run a no-op.
+    static func migrateLegacyStore(from legacy: URL, to group: URL) throws {
+        let manager = FileManager.default
+        let legacyFile = legacy.appending(path: "devices.json")
+        let groupFile = group.appending(path: "devices.json")
+        guard !manager.fileExists(atPath: groupFile.path), manager.fileExists(atPath: legacyFile.path) else { return }
+        try prepareDirectory(group)
+        let legacyLease = try lease(legacy.appending(path: "devices.lock"))
+        let groupLease = try lease(group.appending(path: "devices.lock"))
+        defer { withExtendedLifetime((legacyLease, groupLease)) {} }
+        // Re-check now that both locks are held.
+        guard !manager.fileExists(atPath: groupFile.path), manager.fileExists(atPath: legacyFile.path) else { return }
+
+        let temporary = group.appending(path: ".devices.json.migrating-\(UUID().uuidString)")
+        try Data(contentsOf: legacyFile).write(
+            to: temporary, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        defer { try? manager.removeItem(at: temporary) }
+        // link(2) fails with EEXIST instead of replacing a file that appeared meanwhile.
+        guard link(temporary.path, groupFile.path) == 0 else {
+            if errno == EEXIST { return }
+            throw StoreError.io
+        }
+        var backup = legacy.appending(path: "devices.json.migrated")
+        if manager.fileExists(atPath: backup.path) {
+            backup = legacy.appending(path: "devices.json.migrated-\(UUID().uuidString)")
+        }
+        try manager.moveItem(at: legacyFile, to: backup)
     }
 
     func acquireOperation() throws -> FileLease {
@@ -325,7 +382,29 @@ struct DeviceStore: Sendable {
         if devices != original {
             let data = try JSONEncoder().encode(devices)
             try data.write(to: stateFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            #if !BOT_WIDGET_EXTENSION
+            WidgetReloader.schedule()
+            #endif
         }
         return result
     }
 }
+
+#if !BOT_WIDGET_EXTENSION
+/// Coalesces bursts of store writes into one widget timeline reload.
+@MainActor
+private enum WidgetReloader {
+    private static var pending: Task<Void, Never>?
+
+    nonisolated static func schedule() {
+        Task { @MainActor in
+            pending?.cancel()
+            pending = Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+    }
+}
+#endif

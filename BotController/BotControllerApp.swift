@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 enum AppServices {
-    static let live: Result<DeviceStore, any Error> = Result { try DeviceStore.live() }
+    static let live: Result<DeviceStore, any Error> = SharedStore.live
     static let coordinator: CommandCoordinator? = (try? live.get()).map {
         CommandCoordinator(store: $0, transport: BLETransport())
     }

@@ -7,19 +7,30 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		08BBF9DAE9F90ED63D764FD4 /* SharedBotCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */; };
 		0CB24FAF4CDFFCCA18A2F3DE /* CommandCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E47581AADA016431131EC55 /* CommandCoordinator.swift */; };
 		0FEEE3178769AF868910B9B1 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA085BA8E42481073B2EEB50 /* SettingsView.swift */; };
+		11A87E627FA0BACFFF77090B /* BotControllerWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90F1CDD839906010D68A66F /* BotControllerWidget.swift */; };
+		15674F0145458AFD03A48123 /* BotWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43A4B6C7FA06044FA280A4E /* BotWidgetSnapshot.swift */; };
+		1E89F6A40A3D64433B097D4D /* DeviceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25172ECD50FFF4398DAED25A /* DeviceStore.swift */; };
 		21B8DE82B9EF4EF099859481 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2F916F5841EF208791387FC2 /* Assets.xcassets */; };
 		24F4D3762024BAB5B65FFE59 /* SharedBotCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */; };
 		263A98E556454C23D20B6ECB /* BotProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCACAA36AC90ADDF92D49478 /* BotProtocolTests.swift */; };
+		36F39A3B43C62042C95A5DF9 /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03CF232CCA0774874B59B38C /* Formatting.swift */; };
 		47B0EDC14DFB71469FA7442E /* BLEDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F560FD1DB793AB5F204ADF65 /* BLEDiscovery.swift */; };
+		72C2AFCD212239D452953CC7 /* WidgetStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCE59136ADDB306C67DF9670 /* WidgetStorageTests.swift */; };
+		785505671DCD834C1A0BCE69 /* BotProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 577C439AA6B3AE662AE752BF /* BotProtocol.swift */; };
 		841A503F74187F642CE81DC2 /* BLETransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8061FE1C83D47B2E2544FC /* BLETransport.swift */; };
 		8CFAE7D3ADD51356CDE3FAC4 /* DeviceRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0393C41C94C65B57073EAABD /* DeviceRecord.swift */; };
 		9DCC1D22410E3C36BCC9A892 /* CoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B79A6F9694602A893D541F5 /* CoordinatorTests.swift */; };
 		A45A368F29EA3377DCCCE761 /* DiscoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FB9BC1FDC5077591D6A384 /* DiscoveryView.swift */; };
+		A9D364577467ADD3A8CEFF0D /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C3A991D943A1ECCBD7085D /* SharedStore.swift */; };
+		AB2F1F69A6E308A90286634D /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C3A991D943A1ECCBD7085D /* SharedStore.swift */; };
 		AF2592051BE9A3016FD43149 /* DeviceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25172ECD50FFF4398DAED25A /* DeviceStore.swift */; };
 		B09F1C9F0BDF7AF475E76BD8 /* BotIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF093D00D233CD9B7C5742F1 /* BotIntents.swift */; };
 		B374E25035DB4E8F4F6AD66F /* MockSharedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 439437044581033F668160A5 /* MockSharedServer.swift */; };
+		B6AE65AD9D571D41E3E5C23A /* DeviceRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0393C41C94C65B57073EAABD /* DeviceRecord.swift */; };
+		B7B074B72EB41919247A8120 /* BotWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43A4B6C7FA06044FA280A4E /* BotWidgetSnapshot.swift */; };
 		BFADE54767A8DF621CA9C8C2 /* MockBluetooth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63A122E0D2772EC85EDEFFAA /* MockBluetooth.swift */; };
 		C675A27CAA011CF2B1D7C0E0 /* DeviceDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86A7D91AD0E99E939CCCAE2A /* DeviceDetails.swift */; };
 		CD6FA90666B76D8A15C42720 /* BotSharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40C17BFCFD18E594EF53BB90 /* BotSharingView.swift */; };
@@ -27,9 +38,12 @@
 		DDE789D052CFB083228B6524 /* SimulatedFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BAA1C61BCC21086DA34343 /* SimulatedFlowTests.swift */; };
 		DE5E7FC24DB588B95F832C88 /* BotControllerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B0D57A9444400A8C3E3C5B /* BotControllerApp.swift */; };
 		DF2956F6E4CA0AE61C84056B /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B75565218E0F7B0F3C5B5292 /* DevicesView.swift */; };
+		E1B180B01DAFB1F72FA28C88 /* SharedIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E2CD9E9FA833D7493445E20 /* SharedIntents.swift */; };
 		ED03C5A814B4614E5439AFFC /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03CF232CCA0774874B59B38C /* Formatting.swift */; };
+		EEA67051CB7B7DAFF6E1372D /* BotControllerWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E866B83D5CCCF72AC642D325 /* BotControllerWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F409D160131E98A9EE8C5A1E /* BotProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 577C439AA6B3AE662AE752BF /* BotProtocol.swift */; };
 		F4298E0356B0021BFE434C47 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286AF4807367D3D8E1D6B98A /* AppModel.swift */; };
+		FFA236091A82C1C439D2528D /* SharedIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E2CD9E9FA833D7493445E20 /* SharedIntents.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -40,6 +54,13 @@
 			remoteGlobalIDString = 8E87B563B6ECAA77182A9919;
 			remoteInfo = BotController;
 		};
+		8EAAAC43B755D75B34892FC6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46386ADDC8A53003B8E09B2E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9A2076242920A45257157806;
+			remoteInfo = BotControllerWidget;
+		};
 		AA5BBCC15711B814547F2E89 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 46386ADDC8A53003B8E09B2E /* Project object */;
@@ -48,6 +69,20 @@
 			remoteInfo = BotController;
 		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		38902EB9CEA0E5F6F98B4338 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				EEA67051CB7B7DAFF6E1372D /* BotControllerWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0393C41C94C65B57073EAABD /* DeviceRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceRecord.swift; sourceTree = "<group>"; };
@@ -59,6 +94,8 @@
 		286AF4807367D3D8E1D6B98A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		2B79A6F9694602A893D541F5 /* CoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoordinatorTests.swift; sourceTree = "<group>"; };
 		2F916F5841EF208791387FC2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		31C3A991D943A1ECCBD7085D /* SharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStore.swift; sourceTree = "<group>"; };
+		3E2CD9E9FA833D7493445E20 /* SharedIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedIntents.swift; sourceTree = "<group>"; };
 		40C17BFCFD18E594EF53BB90 /* BotSharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotSharingView.swift; sourceTree = "<group>"; };
 		439437044581033F668160A5 /* MockSharedServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSharedServer.swift; sourceTree = "<group>"; };
 		577C439AA6B3AE662AE752BF /* BotProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotProtocol.swift; sourceTree = "<group>"; };
@@ -67,14 +104,18 @@
 		9E47581AADA016431131EC55 /* CommandCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandCoordinator.swift; sourceTree = "<group>"; };
 		B75565218E0F7B0F3C5B5292 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
 		BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBotCoordination.swift; sourceTree = "<group>"; };
+		C43A4B6C7FA06044FA280A4E /* BotWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotWidgetSnapshot.swift; sourceTree = "<group>"; };
 		C850D404453D08A10AA372F1 /* Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		D7FB9BC1FDC5077591D6A384 /* DiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryView.swift; sourceTree = "<group>"; };
+		D90F1CDD839906010D68A66F /* BotControllerWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotControllerWidget.swift; sourceTree = "<group>"; };
 		D9BAA1C61BCC21086DA34343 /* SimulatedFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatedFlowTests.swift; sourceTree = "<group>"; };
 		DA085BA8E42481073B2EEB50 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		DCACAA36AC90ADDF92D49478 /* BotProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotProtocolTests.swift; sourceTree = "<group>"; };
+		E866B83D5CCCF72AC642D325 /* BotControllerWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BotControllerWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		ED8061FE1C83D47B2E2544FC /* BLETransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLETransport.swift; sourceTree = "<group>"; };
 		EF98174927399F675F83A4C3 /* BotController.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BotController.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F560FD1DB793AB5F204ADF65 /* BLEDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEDiscovery.swift; sourceTree = "<group>"; };
+		FCE59136ADDB306C67DF9670 /* WidgetStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStorageTests.swift; sourceTree = "<group>"; };
 		FF093D00D233CD9B7C5742F1 /* BotIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotIntents.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -92,6 +133,7 @@
 			children = (
 				DCACAA36AC90ADDF92D49478 /* BotProtocolTests.swift */,
 				2B79A6F9694602A893D541F5 /* CoordinatorTests.swift */,
+				FCE59136ADDB306C67DF9670 /* WidgetStorageTests.swift */,
 			);
 			path = BotControllerTests;
 			sourceTree = "<group>";
@@ -102,6 +144,7 @@
 				EF98174927399F675F83A4C3 /* BotController.app */,
 				1C9C00D8236BD1A3DEEF2FA0 /* BotControllerTests.xctest */,
 				14BD7D3080BDB6202F46715E /* BotControllerUITests.xctest */,
+				E866B83D5CCCF72AC642D325 /* BotControllerWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -110,10 +153,12 @@
 			isa = PBXGroup;
 			children = (
 				577C439AA6B3AE662AE752BF /* BotProtocol.swift */,
+				C43A4B6C7FA06044FA280A4E /* BotWidgetSnapshot.swift */,
 				9E47581AADA016431131EC55 /* CommandCoordinator.swift */,
 				0393C41C94C65B57073EAABD /* DeviceRecord.swift */,
 				25172ECD50FFF4398DAED25A /* DeviceStore.swift */,
 				BC8BA45720BAC57E7F02C51D /* SharedBotCoordination.swift */,
+				31C3A991D943A1ECCBD7085D /* SharedStore.swift */,
 				C850D404453D08A10AA372F1 /* Transport.swift */,
 			);
 			path = Core;
@@ -123,6 +168,7 @@
 			isa = PBXGroup;
 			children = (
 				FF093D00D233CD9B7C5742F1 /* BotIntents.swift */,
+				3E2CD9E9FA833D7493445E20 /* SharedIntents.swift */,
 			);
 			path = Shortcuts;
 			sourceTree = "<group>";
@@ -151,6 +197,14 @@
 			path = Bluetooth;
 			sourceTree = "<group>";
 		};
+		8241C9413D16F6B201B54533 /* BotControllerWidget */ = {
+			isa = PBXGroup;
+			children = (
+				D90F1CDD839906010D68A66F /* BotControllerWidget.swift */,
+			);
+			path = BotControllerWidget;
+			sourceTree = "<group>";
+		};
 		FA4D5ACD8051B2339F730A2E /* UI */ = {
 			isa = PBXGroup;
 			children = (
@@ -171,6 +225,7 @@
 				592AB78DC244606F6DE25AE1 /* BotController */,
 				375348B0A9C25158618FC3B2 /* BotControllerTests */,
 				35A55420D00E6A0F5A05A030 /* BotControllerUITests */,
+				8241C9413D16F6B201B54533 /* BotControllerWidget */,
 				41D2B478C7E2874D089B3784 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -220,10 +275,12 @@
 			buildPhases = (
 				8DB0347B88C4523A12B05917 /* Sources */,
 				D79EFACBDBF73813C805A0A2 /* Resources */,
+				38902EB9CEA0E5F6F98B4338 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				26FC02A53F581DA4BE9B5A65 /* PBXTargetDependency */,
 			);
 			name = BotController;
 			packageProductDependencies = (
@@ -231,6 +288,23 @@
 			productName = BotController;
 			productReference = EF98174927399F675F83A4C3 /* BotController.app */;
 			productType = "com.apple.product-type.application";
+		};
+		9A2076242920A45257157806 /* BotControllerWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 91405ACAF9441B31921FAF3A /* Build configuration list for PBXNativeTarget "BotControllerWidget" */;
+			buildPhases = (
+				5F90676008615EDF7C214099 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BotControllerWidget;
+			packageProductDependencies = (
+			);
+			productName = BotControllerWidget;
+			productReference = E866B83D5CCCF72AC642D325 /* BotControllerWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -251,6 +325,9 @@
 					8E87B563B6ECAA77182A9919 = {
 						ProvisioningStyle = Automatic;
 					};
+					9A2076242920A45257157806 = {
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = D2533438C8D14160BDEFAD1F /* Build configuration list for PBXProject "BotController" */;
@@ -268,6 +345,7 @@
 			projectRoot = "";
 			targets = (
 				8E87B563B6ECAA77182A9919 /* BotController */,
+				9A2076242920A45257157806 /* BotControllerWidget */,
 				08423E6AC23677938A08138F /* BotControllerTests */,
 				6912A4AF4B3C7502E3002AA9 /* BotControllerUITests */,
 			);
@@ -292,6 +370,7 @@
 			files = (
 				263A98E556454C23D20B6ECB /* BotProtocolTests.swift in Sources */,
 				9DCC1D22410E3C36BCC9A892 /* CoordinatorTests.swift in Sources */,
+				72C2AFCD212239D452953CC7 /* WidgetStorageTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,6 +379,22 @@
 			buildActionMask = 2147483647;
 			files = (
 				DDE789D052CFB083228B6524 /* SimulatedFlowTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5F90676008615EDF7C214099 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				11A87E627FA0BACFFF77090B /* BotControllerWidget.swift in Sources */,
+				785505671DCD834C1A0BCE69 /* BotProtocol.swift in Sources */,
+				15674F0145458AFD03A48123 /* BotWidgetSnapshot.swift in Sources */,
+				B6AE65AD9D571D41E3E5C23A /* DeviceRecord.swift in Sources */,
+				1E89F6A40A3D64433B097D4D /* DeviceStore.swift in Sources */,
+				36F39A3B43C62042C95A5DF9 /* Formatting.swift in Sources */,
+				08BBF9DAE9F90ED63D764FD4 /* SharedBotCoordination.swift in Sources */,
+				E1B180B01DAFB1F72FA28C88 /* SharedIntents.swift in Sources */,
+				AB2F1F69A6E308A90286634D /* SharedStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -314,6 +409,7 @@
 				B09F1C9F0BDF7AF475E76BD8 /* BotIntents.swift in Sources */,
 				F409D160131E98A9EE8C5A1E /* BotProtocol.swift in Sources */,
 				CD6FA90666B76D8A15C42720 /* BotSharingView.swift in Sources */,
+				B7B074B72EB41919247A8120 /* BotWidgetSnapshot.swift in Sources */,
 				0CB24FAF4CDFFCCA18A2F3DE /* CommandCoordinator.swift in Sources */,
 				C675A27CAA011CF2B1D7C0E0 /* DeviceDetails.swift in Sources */,
 				8CFAE7D3ADD51356CDE3FAC4 /* DeviceRecord.swift in Sources */,
@@ -325,6 +421,8 @@
 				B374E25035DB4E8F4F6AD66F /* MockSharedServer.swift in Sources */,
 				0FEEE3178769AF868910B9B1 /* SettingsView.swift in Sources */,
 				24F4D3762024BAB5B65FFE59 /* SharedBotCoordination.swift in Sources */,
+				FFA236091A82C1C439D2528D /* SharedIntents.swift in Sources */,
+				A9D364577467ADD3A8CEFF0D /* SharedStore.swift in Sources */,
 				DD0EDFB7A02B94558A622CF5 /* Transport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -332,6 +430,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		26FC02A53F581DA4BE9B5A65 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9A2076242920A45257157806 /* BotControllerWidget */;
+			targetProxy = 8EAAAC43B755D75B34892FC6 /* PBXContainerItemProxy */;
+		};
 		41C71AFC8A6C9AF951C241DA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 8E87B563B6ECAA77182A9919 /* BotController */;
@@ -349,6 +452,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				BOT_APP_GROUP = group.com.example.botcontroller;
+				BOT_BUNDLE_ID = com.example.botcontroller;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -393,7 +498,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -414,7 +519,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).tests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BotController.app/BotController";
@@ -425,6 +530,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				BOT_APP_GROUP = group.com.example.botcontroller;
+				BOT_BUNDLE_ID = com.example.botcontroller;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -475,7 +582,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -487,11 +594,28 @@
 			};
 			name = Debug;
 		};
+		6EB9E8EB5CC906902655E6C8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Configuration/BotControllerWidget.entitlements;
+				INFOPLIST_FILE = "Configuration/BotControllerWidget-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) BOT_WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		71A9DEF6C38B31E87FC6DDA4 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				BOT_APP_GROUP = group.com.example.botcontroller;
 				CODE_SIGN_ENTITLEMENTS = Configuration/BotController.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Configuration/Info.plist;
@@ -499,17 +623,34 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
+		9BE3CAA1D03F5669407D0126 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Configuration/BotControllerWidget.entitlements;
+				INFOPLIST_FILE = "Configuration/BotControllerWidget-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) BOT_WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		9CCBF5D97AE970F55A246D5D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				BOT_APP_GROUP = group.com.example.botcontroller;
 				CODE_SIGN_ENTITLEMENTS = Configuration/BotController.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Configuration/Info.plist;
@@ -517,7 +658,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -533,7 +674,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).tests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BotController.app/BotController";
@@ -550,7 +691,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).uitests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = BotController;
@@ -567,7 +708,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.botcontroller.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOT_BUNDLE_ID).uitests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = BotController;
@@ -591,6 +732,15 @@
 			buildConfigurations = (
 				AC27D45C4B4D2F235AB32DF1 /* Debug */,
 				36800EF7D5BED90ED7C2BB6C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		91405ACAF9441B31921FAF3A /* Build configuration list for PBXNativeTarget "BotControllerWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6EB9E8EB5CC906902655E6C8 /* Debug */,
+				9BE3CAA1D03F5669407D0126 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

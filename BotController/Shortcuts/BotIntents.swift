@@ -1,39 +1,6 @@
 import AppIntents
 import UIKit
 
-struct SavedBotEntity: AppEntity {
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Bot"
-    static let defaultQuery = SavedBotQuery()
-
-    let id: UUID
-    let name: String
-    let room: String
-
-    var displayRepresentation: DisplayRepresentation {
-        if room.isEmpty { return DisplayRepresentation(title: "\(name)") }
-        return DisplayRepresentation(title: "\(name)", subtitle: "\(room)")
-    }
-
-    init(_ device: DeviceRecord) {
-        id = device.id
-        name = device.labels.name
-        room = device.labels.room
-    }
-}
-
-struct SavedBotQuery: EntityQuery {
-    @MainActor
-    func entities(for identifiers: [SavedBotEntity.ID]) throws -> [SavedBotEntity] {
-        let devices = try AppServices.live.get().devices()
-        return identifiers.compactMap { id in devices.first { $0.id == id }.map(SavedBotEntity.init) }
-    }
-
-    @MainActor
-    func suggestedEntities() throws -> [SavedBotEntity] {
-        try AppServices.live.get().devices().map(SavedBotEntity.init)
-    }
-}
-
 private enum ShortcutFailure: LocalizedError {
     case command(String)
 
@@ -45,7 +12,7 @@ private enum ShortcutFailure: LocalizedError {
 }
 
 @MainActor
-private func runAction(_ action: BotAction, id: UUID) async throws -> String {
+func runAction(_ action: BotAction, id: UUID) async throws -> String {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--simulate") { throw TransportFault.openApp }
     #endif

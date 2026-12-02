@@ -5,9 +5,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
+    BOT_BUNDLE_ID: com.example.botcontroller
+    BOT_APP_GROUP: group.com.example.botcontroller
 targets:
   BotController:
     type: application
@@ -34,12 +36,44 @@ targets:
       path: Configuration/BotController.entitlements
       properties:
         com.apple.security.application-groups: ["$(BOT_APP_GROUP)"]
+    dependencies:
+      - target: BotControllerWidget
+        embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller
-        BOT_APP_GROUP: group.com.example.botcontroller
+        PRODUCT_BUNDLE_IDENTIFIER: $(BOT_BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
+  BotControllerWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BotControllerWidget
+      - BotController/Core/DeviceRecord.swift
+      - BotController/Core/DeviceStore.swift
+      - BotController/Core/BotProtocol.swift
+      - BotController/Core/SharedBotCoordination.swift
+      - BotController/Core/BotWidgetSnapshot.swift
+      - BotController/Core/SharedStore.swift
+      - BotController/UI/Formatting.swift
+      - BotController/Shortcuts/SharedIntents.swift
+    info:
+      path: Configuration/BotControllerWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Bot
+        BotControllerAppGroup: "$(BOT_APP_GROUP)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Configuration/BotControllerWidget.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(BOT_APP_GROUP)"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BOT_BUNDLE_ID).widget
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) BOT_WIDGET_EXTENSION
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
   BotControllerTests:
     type: bundle.unit-test
     platform: iOS
@@ -48,7 +82,7 @@ targets:
       - target: BotController
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(BOT_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
   BotControllerUITests:
     type: bundle.ui-testing
@@ -58,7 +92,7 @@ targets:
       - target: BotController
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.botcontroller.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(BOT_BUNDLE_ID).uitests
         GENERATE_INFOPLIST_FILE: YES
 schemes:
   BotController:

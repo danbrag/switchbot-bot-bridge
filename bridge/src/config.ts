@@ -19,7 +19,7 @@ export interface BridgeConfig {
   bots: BotConfig[];
   keepAwakeOnPower: boolean;
   startAtLogin: boolean;
-  /** Off until Dan turns on "Allow pressing Bots". While off, only INFO reaches a Bot. */
+  /** Off until the user turns on "Allow pressing Bots". While off, only INFO reaches a Bot. */
   allowPressing: boolean;
   matter: { passcode: number; discriminator: number; uniqueId: string };
 }

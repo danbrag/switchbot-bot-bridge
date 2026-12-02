@@ -4,7 +4,7 @@
 
 From `bridge`, run `npm run icons:app` on macOS to regenerate:
 
-- `BotController/Assets.xcassets/AppIcon.appiconset/BotIcon.png`: opaque 1024px square; iOS applies its own mask.
+- `ios/BotController/Assets.xcassets/AppIcon.appiconset/BotIcon.png`: opaque 1024px square; iOS applies its own mask.
 - `bridge/assets/icon.icns`: standard Mac resolutions through 1024px, with a rounded tile and transparent margins.
 - `bridge/assets/icon.ico`: Windows sizes 16, 24, 32, 48, 64, 128 and 256px.
 - `bridge/assets/icon.png`: 1024px desktop icon for Electron windows and development Dock use.

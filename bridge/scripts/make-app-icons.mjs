@@ -19,7 +19,7 @@ try {
   mkdirSync(assets, { recursive: true });
   run('swift', ['-module-cache-path', join(temp, 'swift-cache'), join(scripts, 'render-app-icons.swift'),
     join(root, 'artwork/app-icon-master.png'),
-    join(root, 'BotController/Assets.xcassets/AppIcon.appiconset/BotIcon.png'),
+    join(root, 'ios/BotController/Assets.xcassets/AppIcon.appiconset/BotIcon.png'),
     join(assets, 'icon.png'), temp]);
 
   // Modern ICNS embeds PNG representations in typed, big-endian chunks.

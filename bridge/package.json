@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Bot Bridge: a Matter bridge that lets Apple Home, Google Home and Alexa turn a SwitchBot Bot ON/OFF over Bluetooth",
+  "license": "MIT",
+  "author": "Dan Bragilevsky",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p .",
@@ -12,7 +14,13 @@
     "icons": "node scripts/make-icons.mjs",
     "icons:app": "node scripts/make-app-icons.mjs",
     "pack": "npm run build && electron-builder --dir --mac --arm64",
-    "package": "npm run build && electron-builder --mac --arm64"
+    "package": "npm run build && electron-builder --mac --arm64",
+    "pack:mac": "npm run build && electron-builder --dir --mac --arm64",
+    "package:mac": "npm run build && electron-builder --mac --arm64",
+    "pack:win": "npm run build && electron-builder --dir --win --x64",
+    "package:win": "npm run build && electron-builder --win --x64",
+    "pack:linux": "npm run build && electron-builder --dir --linux --x64",
+    "package:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
     "@matter/main": "^0.18.1",
@@ -92,6 +100,37 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "executableName": "bot-bridge",
+      "synopsis": "Matter bridge for SwitchBot Bots",
+      "description": "Bot Bridge lets Apple Home, Google Home and Alexa turn a SwitchBot Bot ON/OFF over Bluetooth.",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "Bot Bridge"
+        }
+      },
+      "files": [
+        "!**/node_modules/simplejsble/prebuilds/{win32-x64,win32-arm64,darwin-x64,darwin-arm64}/**"
+      ]
     }
   }
 }

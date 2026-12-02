@@ -5,7 +5,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir gunicorn==27.0.1 \
     && install -d -o 10001 -g 10001 -m 0750 /data/state \
     && install -o 10001 -g 10001 -m 0640 /dev/null /data/state/.keep
-COPY api.py /app/coordination_server/api.py
+COPY coordination_server/api.py /app/coordination_server/api.py
 
 VOLUME ["/data"]
 USER 10001:10001

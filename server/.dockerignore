@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!coordination_server/
+!coordination_server/api.py

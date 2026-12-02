@@ -3,6 +3,7 @@ import { BrowserWindow, IpcMainInvokeEvent, Menu, MenuItemConstructorOptions, Tr
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { applyLinuxAutostart } from './autostart';
 import QRCode from 'qrcode';
 import { buildBot, scanBots, testConnection, verifyCode } from './addbot';
 import { SimpleBleTransport } from './ble/simpleble';
@@ -16,6 +17,13 @@ if (selftest && !dataOverride) throw new Error('Selftest requires an isolated BO
 if (dataOverride) {
   app.setPath('userData', dataOverride);
   app.setPath('logs', join(dataOverride, 'logs'));
+}
+if (!dataOverride && app.isPackaged) {
+  // Pin the packaged data dir to the product name on every platform (macOS already resolves here),
+  // so it matches headless.ts. Dev runs keep Electron's default dir.
+  const userData = join(app.getPath('appData'), 'Bot Bridge');
+  app.setPath('userData', userData);
+  if (process.platform !== 'darwin') app.setPath('logs', join(userData, 'logs'));
 }
 app.setName('Bot Bridge');
 
@@ -252,6 +260,12 @@ function updateKeepAwake(rt: Runtime) {
 
 function applyLoginItem(rt: Runtime) {
   if (selftest || !app.isPackaged) return;
+  if (process.platform === 'linux') {
+    // setLoginItemSettings is a no-op on Linux; use an XDG autostart entry.
+    const err = applyLinuxAutostart(rt.config.startAtLogin, process.env.APPIMAGE ?? process.execPath);
+    if (err) log.warn(`could not update autostart entry: ${err}`);
+    return;
+  }
   app.setLoginItemSettings({ openAtLogin: rt.config.startAtLogin });
 }
 
@@ -281,7 +295,12 @@ if (!app.requestSingleInstanceLock()) {
     log.info(`actuation guard: ${transport.infoOnly ? 'ON (info-only)' : 'OFF (pressing allowed)'}`);
     log.info(`config loaded: ${rt.config.bots.length} Bot(s)`);
 
-    const icon = nativeImage.createFromPath(join(__dirname, '..', 'assets', process.platform === 'darwin' ? 'trayTemplate.png' : 'icon.ico'));
+    const assets = join(__dirname, '..', 'assets');
+    // nativeImage only loads .ico on Windows; Linux uses the PNG. The context menu is always set,
+    // because tray click events are unreliable under AppIndicator.
+    const icon = process.platform === 'darwin' ? nativeImage.createFromPath(join(assets, 'trayTemplate.png'))
+      : process.platform === 'win32' ? nativeImage.createFromPath(join(assets, 'icon.ico'))
+      : nativeImage.createFromPath(join(assets, 'icon.png')).resize({ width: 24, height: 24 });
     if (process.platform === 'darwin') {
       icon.setTemplateImage(true);
       app.dock?.setIcon(join(__dirname, '..', 'assets', 'icon.png'));

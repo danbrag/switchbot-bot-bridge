@@ -1,4 +1,8 @@
-# Shared command timing
+# Sharing server (shared command timing)
+
+A small Python service, run with Docker, that coordinates every device that can press the same physical Bot. **It is required for [Bot Bridge](../bridge/README.md)** (the bridge only accepts Bots added with a sharing code) and for multiple iPhones controlling one Bot. A single iPhone on its own does not need it.
+
+The service listens on `127.0.0.1:8789`. Put it behind an HTTPS reverse proxy you control (nginx, Caddy, Traefik) that forwards `/v1/bots/` to it. Phones and the bridge only talk to it over HTTPS.
 
 Use this option when multiple iPhones control the same physical SwitchBot. Each phone still connects directly by Bluetooth. The optional server coordinates one request at a time per Bot and shares the activity needed for the 45-second wake decision. History, acknowledgments, Bot names, room names, and Bluetooth identifiers stay on each phone.
 
@@ -19,9 +23,19 @@ Shared Bots show a **Shared** badge on their home card.
 
 Codes carry access tokens, so send them privately. A phone that is already linked can re-share a Bot's code from the same Sharing screen. Both phones keep their own Bluetooth identifiers and wake preferences.
 
+## Build the image
+
+No prebuilt images are published. Build one from this folder on the server itself (or any machine with Docker), tagging it with the architecture you run it on:
+
+```sh
+docker build -t bot-controller-timing:0.6.0-amd64 .
+```
+
+Use `0.6.0-arm64` on an ARM host, and set the same tag as `BOT_TIMING_TAG` in `.env`. To build on a Mac for a different server, add `--platform linux/amd64` (or `linux/arm64`) and transfer it with `docker save … | gzip > archive.tar.gz`. The steps below then load that archive.
+
 ## Run the Docker image on a VPS
 
-Use the Linux image matching the VPS and copy its `.tar.gz` file, [compose.yaml](../coordination_server/compose.yaml), and [.env.example](../coordination_server/.env.example) into a dedicated directory. Both image archives load locally with the tags below.
+If you built the image on the server, skip the archive steps. Otherwise use the Linux image matching the VPS and copy its `.tar.gz` file, [compose.yaml](compose.yaml), and [.env.example](.env.example) into a dedicated directory. Both image archives load locally with the tags below.
 
 | VPS architecture | Archive | Image tag |
 |---|---|---|
@@ -129,7 +143,7 @@ Bot Bridge asks the server to watch each shared Bot: it POSTs `/v1/bots/<id>/wat
 
 ## Verify
 
-Run the service’s contract and SQLite concurrency tests from the app repo.
+Run the service’s contract and SQLite concurrency tests from this folder.
 
 ```sh
 python3 -m unittest discover -s coordination_server -v
@@ -137,4 +151,4 @@ python3 -m unittest discover -s coordination_server -v
 
 Verification includes nineteen service tests, an earlier loopback HTTPS check with synthetic clients, and proxy-facing container tests on both architectures using fresh and retained volumes. The remote VPS and two-iPhone physical setup remain to be verified.
 
-Once the service is reachable through HTTPS, pair two iPhones with one safe Bot and use the same enrollment. Run one command on the first phone, then run one within 45 seconds on the second. The second phone should skip the wake tap even with an empty local history. Trigger simultaneous requests and verify one write sequence and a **Not sent** result on the other phone. Add a second physical Bot with a different ID and confirm its timing is independent. Then test a failed server connection and verify neither phone actuates the shared Bot while unable to claim it. Use the [physical-device checklist](physical-device-checklist.md) for the Bluetooth and Shortcut lifecycle cases.
+Once the service is reachable through HTTPS, pair two iPhones with one safe Bot and use the same enrollment. Run one command on the first phone, then run one within 45 seconds on the second. The second phone should skip the wake tap even with an empty local history. Trigger simultaneous requests and verify one write sequence and a **Not sent** result on the other phone. Add a second physical Bot with a different ID and confirm its timing is independent. Then test a failed server connection and verify neither phone actuates the shared Bot while unable to claim it. Use the [physical-device checklist](../docs/physical-device-checklist.md) for the Bluetooth and Shortcut lifecycle cases.

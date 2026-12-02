@@ -1,4 +1,5 @@
-// Runs the bridge and Matter without Electron (for a future Windows/Linux service). Not used on macOS.
+// Runs the bridge and Matter without Electron (Linux/Windows service or headless box). Uses the same
+// data directory as the packaged Electron app (<appData>/Bot Bridge).
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SimpleBleTransport } from './ble/simpleble';
@@ -9,7 +10,7 @@ function defaultDataDir(): string {
   if (process.env.BOT_BRIDGE_DATA_DIR) return process.env.BOT_BRIDGE_DATA_DIR;
   if (process.platform === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Bot Bridge');
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'Bot Bridge');
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'bot-bridge');
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Bot Bridge');
 }
 
 async function main() {

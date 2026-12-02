@@ -30,6 +30,22 @@ let blockerId: number | undefined;
 let quitting = false;
 let startupError: string | undefined;
 const windows = new Map<string, BrowserWindow>();
+let lastDockHide = 0;
+let dockHideTimer: NodeJS.Timeout | undefined;
+
+function hideDockWhenIdle() {
+  clearTimeout(dockHideTimer);
+  // macOS ignores a second hide within one second, including a quick close after launch.
+  const delay = Math.max(0, 1100 - (Date.now() - lastDockHide));
+  const hide = () => {
+    if (windows.size) return;
+    if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+    app.dock?.hide();
+    lastDockHide = Date.now();
+  };
+  if (delay) dockHideTimer = setTimeout(hide, delay);
+  else hide();
+}
 
 const STATUS_TEXT: Record<BridgeState, string> = {
   ready: 'Ready',
@@ -54,9 +70,11 @@ function openWindow(name: 'dashboard' | 'add-bot' | 'pairing', title: string, wi
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('closed', () => {
     windows.delete(name);
-    if (!windows.size) app.dock?.hide();
+    if (!windows.size) hideDockWhenIdle();
   });
   windows.set(name, win);
+  clearTimeout(dockHideTimer);
+  if (process.platform === 'darwin') app.setActivationPolicy('regular');
   void app.dock?.show();
   void win.loadFile(join(uiDir, `${name}.html`));
   app.focus({ steal: true });
@@ -231,8 +249,8 @@ function applyLoginItem(rt: Runtime) {
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 } else {
-  app.dock?.hide();
-  app.on('activate', () => { if (runtime) openDashboard(); });
+  hideDockWhenIdle();
+  app.on('activate', () => { if (runtime && !windows.size) openDashboard(); });
   app.on('second-instance', () => { if (runtime) openDashboard(); });
   app.on('window-all-closed', () => { /* tray app: keep running */ });
 
@@ -291,7 +309,7 @@ if (!app.requestSingleInstanceLock()) {
 
 async function runSelftest(rt: Runtime) {
   const dashboard = openDashboard();
-  await new Promise<void>((resolve) => dashboard.webContents.once('did-finish-load', () => resolve()));
+  if (dashboard.webContents.isLoading()) await new Promise<void>((resolve) => dashboard.webContents.once('did-finish-load', () => resolve()));
   for (let i = 0; i < 50; i++) {
     if (await dashboard.webContents.executeJavaScript('document.documentElement.dataset.rendered === "1"')) break;
     await new Promise((r) => setTimeout(r, 100));
@@ -306,8 +324,10 @@ async function runSelftest(rt: Runtime) {
   if (process.env.BOT_BRIDGE_SELFTEST_DASHBOARD_SHOT) {
     writeFileSync(process.env.BOT_BRIDGE_SELFTEST_DASHBOARD_SHOT, (await dashboard.webContents.capturePage()).toPNG());
   }
-  dashboard.close();
-  if (app.dock?.isVisible()) throw new Error('Dock remained visible after closing the last window');
+  await new Promise<void>((resolve) => { dashboard.once('closed', () => resolve()); dashboard.close(); });
+  for (let i = 0; i < 30 && app.dock?.isVisible(); i++) await new Promise((r) => setTimeout(r, 100));
+  if (app.dock?.isVisible()) throw new Error(`Dock remained visible after closing the last window (windows=${windows.size})`);
+  log.info('SELFTEST last window closed: dock=false');
   const win = openWindow('pairing', 'Pair Bot Bridge', 440, 720);
   await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()));
   for (let i = 0; i < 50; i++) {

@@ -36,13 +36,17 @@ With a closed lid, use Apple's supported external-display setup: external displa
 Apple reference: <https://support.apple.com/en-us/102501>
 Electron power blocker: <https://www.electronjs.org/docs/latest/api/power-save-blocker>
 
-## Alexa acts, then reports “not responding”
+## Prompt responses for all home platforms
 
-A completed action followed by this message is consistent with a response timeout, but does not prove one. The current command waits for shared reservation acquisition, an optional wake tap and delay, the real ON/OFF acknowledgment, and reservation release before returning success to Matter. A four-second wake delay plus two Bluetooth connections can make that slow.
+Apple Home, Google Home, Alexa, and every other Matter controller now receive a successful command response as soon as Bot Bridge accepts a live ON/OFF request. This response means **accepted**, not that the Bot or appliance has already completed the action. The bridge starts work immediately; it does not wait for the sharing server, wake tap, wake delay, or Bluetooth acknowledgment before responding to the home platform.
 
-Diagnostic logs now include claim time, each Bluetooth operation's duration, elapsed time, and total completion time. They do not include sharing codes, pairing codes, or Bluetooth addresses. The bridge continues to report success only after the actual ON/OFF acknowledgment; it never reports success just for receiving a request.
+The physical sequence still acquires the shared reservation, checks readiness and lease validity before each write, performs the optional wake operation, checks the real Bot acknowledgment, and releases the reservation. No retries or additional queued commands are introduced. An asleep, starting, resyncing, or known Bluetooth-off bridge, a stale endpoint, endpoint removal, or another active command still causes immediate refusal.
 
-To compare paths, issue an Alexa command when the appliance can safely change state, then issue another safe command within 45 seconds (when the wake tap can be skipped). Compare `command timing` lines and the final acknowledgment. Avoid repeating a command that already physically succeeded just because Alexa reported an error.
+The dashboard shows the pending direction and waits for Bot confirmation before changing its last known ON/OFF state. Runtime publishes that confirmed state to all home platforms independently of the command response. A later failure remains visible in the dashboard's latest result and the logs; it cannot retroactively change the successful acceptance response already sent to the home platform. Check the dashboard if the appliance did not act even though a voice assistant said OK. A Bot acknowledgment confirms the command, not the appliance's physical state.
+
+Logs distinguish `Matter … accepted` from the later Bot acknowledgment or `failed after acceptance`. Claim time, each Bluetooth operation's duration, elapsed time, and total completion time remain available without sharing codes, pairing codes, or Bluetooth addresses. To verify a new build, issue one safe command from a paired home platform and compare the immediate acceptance log with the later completion. Avoid repeating an action merely because a home app reports an error.
+
+This addresses a suspected timeout in the old behavior, which waited for the complete physical sequence before responding. The sequence can take over eleven seconds after idle. A completed action followed by “not responding” is consistent with a response timeout, but does not prove one.
 
 Amazon documents this class of symptom for cloud smart-home skills, but that article's eight-second limit is **not** a verified timeout for this local Matter integration: <https://developer.amazon.com/en-US/blogs/alexa/device-makers/2020/12/common-issues-in-alexa-smart-home-skills-and-how-to-troubleshoot-them>.
 

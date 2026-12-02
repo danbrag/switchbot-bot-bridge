@@ -14,20 +14,24 @@ Environment.default.set(Network, new NetworkSimulator().addHost(1));
 class FakeControl implements BotControl {
   calls: [string, Direction][] = [];
   fail?: Error;
-  async command(id: string, d: Direction) {
+  completion?: Promise<void>;
+  startCommand(id: string, d: Direction) {
     this.calls.push([id, d]);
     if (this.fail) throw this.fail;
+    return this.completion ?? Promise.resolve();
   }
 }
 
 describe('matter bridge', () => {
   const control = new FakeControl();
+  const warnings: unknown[][] = [];
   let bridge: MatterBridge;
 
   before(async () => {
     // Memory storage: nothing touches disk, and the node is never brought online (no network).
     Environment.default.get(StorageService).configuredDriver = 'memory';
-    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3840, uniqueId: 'botbridge-0123456789abcdef', requireRemoteCommand: false });
+    bridge = new MatterBridge({ control, passcode: 20202021, discriminator: 3840, uniqueId: 'botbridge-0123456789abcdef', requireRemoteCommand: false,
+      log: { info() {}, warn: (...parts) => { warnings.push(parts); }, error() {} } });
     await bridge.build([{ id: BOT, name: 'Thermostat' }]);
   });
   after(async () => { await bridge.stop(); });
@@ -51,25 +55,37 @@ describe('matter bridge', () => {
     assert.equal(bridge.endpoint(BOT)!.state.bridgedDeviceBasicInformation.reachable, false);
   });
 
-  it('on() calls the bridge, then updates OnOff', async () => {
+  it('ON and OFF return while completion is pending and publish no optimistic state', async () => {
     const ep = bridge.endpoint(BOT)!;
-    await ep.act((agent) => agent.get(OnOffServer).on());
-    assert.deepEqual(control.calls.at(-1), [BOT, 'on']);
-    assert.equal(ep.state.onOff.onOff, true);
-    await ep.act((agent) => agent.get(OnOffServer).off());
-    assert.deepEqual(control.calls.at(-1), [BOT, 'off']);
-    assert.equal(ep.state.onOff.onOff, false);
+    for (const direction of ['on', 'off'] as const) {
+      const previous = direction === 'off';
+      await bridge.setOnOff(BOT, previous);
+      let complete!: () => void;
+      control.completion = new Promise<void>((resolve) => { complete = resolve; });
+      try {
+        await ep.act((agent) => agent.get(OnOffServer)[direction]());
+        assert.deepEqual(control.calls.at(-1), [BOT, direction]);
+        assert.equal(ep.state.onOff.onOff, previous);
+        complete();
+        await control.completion;
+        // Runtime's normal state publisher is the only source of confirmed OnOff updates.
+        await bridge.setOnOff(BOT, !previous);
+        assert.equal(ep.state.onOff.onOff, !previous);
+      } finally { complete(); control.completion = undefined; }
+    }
   });
 
   it('toggle() goes through the bridge too', async () => {
     const ep = bridge.endpoint(BOT)!;
+    await bridge.setOnOff(BOT, false);
     const before = control.calls.length;
     await ep.act((agent) => agent.get(OnOffServer).toggle());
     assert.equal(control.calls.length, before + 1);
-    assert.equal(ep.state.onOff.onOff, true);
+    assert.deepEqual(control.calls.at(-1), [BOT, 'on']);
+    assert.equal(ep.state.onOff.onOff, false);
   });
 
-  it('a failed command throws a Matter Failure status and leaves OnOff alone', async () => {
+  it('an admission failure throws a Matter Failure status and leaves OnOff alone', async () => {
     const ep = bridge.endpoint(BOT)!;
     await bridge.setOnOff(BOT, false);
     control.fail = new CommandFailed('Bot Bridge is not ready.');
@@ -80,6 +96,22 @@ describe('matter bridge', () => {
     });
     assert.equal(ep.state.onOff.onOff, false);
     control.fail = undefined;
+  });
+
+  it('consumes and logs a late failure after returning success without changing state or retrying', async () => {
+    const ep = bridge.endpoint(BOT)!;
+    await bridge.setOnOff(BOT, false);
+    let fail!: (e: Error) => void;
+    control.completion = new Promise<void>((_resolve, reject) => { fail = reject; });
+    const before = control.calls.length;
+    try {
+      await ep.act((agent) => agent.get(OnOffServer).on());
+      fail(new CommandFailed('Bot did not answer.'));
+      await new Promise((r) => setImmediate(r));
+      assert.equal(ep.state.onOff.onOff, false);
+      assert.equal(control.calls.length, before + 1);
+      assert.ok(warnings.some((parts) => String(parts[0]).includes('failed after acceptance') && String(parts[1]).includes('Bot did not answer')));
+    } finally { control.completion = undefined; }
   });
 
   it('setOnOff publishes state and ignores unknown', async () => {

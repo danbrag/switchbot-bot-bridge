@@ -30,7 +30,7 @@ function renderBots(s) {
     top.append(element('h3', b.name));
     card.append(top, element('div', b.onOff === null ? 'Unknown' : b.onOff ? 'On' : 'Off', 'bot-state ' + (b.onOff === null ? 'unknown' : b.onOff ? 'on' : 'off')));
     const last = b.lastResult;
-    card.append(element('p', last ? `${last.message} · ${new Date(last.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}` : 'No commands from this bridge yet.'));
+    card.append(element('p', b.pendingDirection ? `${b.pendingDirection.toUpperCase()} accepted; waiting for Bot confirmation…` : last ? `${last.message} · ${new Date(last.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}` : 'No commands from this bridge yet.', !b.pendingDirection && last && !last.ok ? 'bad' : undefined));
     const bottom = element('div', undefined, 'bot-bottom');
     bottom.append(element('small', b.serverReachable ? 'Sharing server connected' : 'Sharing server unavailable'));
     const remove = element('button', 'Remove…', 'danger');

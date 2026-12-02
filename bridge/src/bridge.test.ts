@@ -26,6 +26,41 @@ beforeEach(() => {
 const rejects = (p: Promise<unknown>) => assert.rejects(p, CommandFailed);
 
 describe('bridge state machine', () => {
+  it('admission reserves the command immediately and keeps state unconfirmed until completion', async () => {
+    assert.throws(() => bridge.startCommand(BOT.id, 'on'), /not ready|waking up/);
+    await bridge.start();
+    const completion = bridge.startCommand(BOT.id, 'on');
+    assert.equal(bridge.snapshot().busy, true);
+    assert.equal(bridge.snapshot().bots[0].pendingDirection, 'on');
+    assert.equal(bridge.snapshot().bots[0].onOff, null);
+    assert.throws(() => bridge.startCommand(BOT.id, 'off'), /still running/);
+    assert.throws(() => bridge.beginRemove(BOT.id), /current Bot command/);
+    await manual.until(1);
+    assert.equal(bridge.snapshot().bots[0].onOff, null); // wake acknowledgment is not ON
+    manual.releaseAll();
+    await completion;
+    assert.equal(bridge.snapshot().busy, false);
+    assert.equal(bridge.snapshot().bots[0].pendingDirection, undefined);
+    assert.equal(bridge.snapshot().bots[0].onOff, true);
+    assert.equal(bridge.snapshot().bots[0].lastResult?.ok, true);
+  });
+
+  it('a failure after admission clears pending, retains previous state and records the failure', async () => {
+    sharing.recentActivity = true;
+    sharing.statusValue = { manual: null, lastConfirmed: { direction: 'off', recordedMs: 1, requestId: 'old' }, bridgeSeenMs: null };
+    await bridge.start();
+    transport.responder = () => ({ fault: 'No acknowledgment', faultKind: 'timeout', timings: { totalMs: 0 } });
+    const completion = bridge.startCommand(BOT.id, 'on');
+    assert.equal(bridge.snapshot().bots[0].pendingDirection, 'on');
+    await assert.rejects(completion, /No acknowledgment/);
+    assert.equal(bridge.snapshot().busy, false);
+    assert.equal(bridge.snapshot().bots[0].pendingDirection, undefined);
+    assert.equal(bridge.snapshot().bots[0].onOff, false);
+    assert.equal(bridge.snapshot().bots[0].lastResult?.ok, false);
+    assert.deepEqual(transport.writes, [ON_HEX]);
+    assert.deepEqual(sharing.finishes.map((f) => [f.possibleWrite, f.direction]), [[true, undefined]]);
+  });
+
   it('removes a Bot without Bluetooth and rejects stale device commands', async () => {
     await bridge.start();
     bridge.beginRemove(BOT.id);

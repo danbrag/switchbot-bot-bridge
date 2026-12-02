@@ -12,7 +12,8 @@ import type { Direction } from './protocol';
 
 /** What the Matter layer needs from the bridge. */
 export interface BotControl {
-  command(botId: string, direction: Direction): Promise<void>;
+  /** Throws synchronously if refused. Returns immediately with the actual completion promise. */
+  startCommand(botId: string, direction: Direction): Promise<void>;
 }
 
 export const TEST_VENDOR_ID = 0xfff1;
@@ -24,9 +25,9 @@ function failure(e: unknown): StatusResponseError {
 }
 
 /**
- * Builds the OnOff behavior for bridged Bots. on(), off() and toggle() (which calls them) run the
- * real Bot command first and only change the OnOff attribute after it succeeded. A failure is
- * reported to the controller as a Matter Failure status, and the attribute is left alone.
+ * All Matter controllers receive success on acceptance, without waiting for BLE or the server.
+ * Runtime mirrors confirmed bridge state into OnOff separately; acceptance never changes it.
+ * Admission failures are returned to the controller. Later failures stay in bridge results/logs.
  */
 export function createBotOnOffServer(control: BotControl, log: Logger = nullLogger,
                                      options: { requireRemoteCommand?: boolean } = {}) {
@@ -43,21 +44,21 @@ export function createBotOnOffServer(control: BotControl, log: Logger = nullLogg
       }
     }
 
-    override async on() {
-      this.#assertLiveCommand('ON');
+    #accept(direction: Direction) {
+      this.#assertLiveCommand(direction.toUpperCase());
       const started = Date.now();
-      try { await control.command(this.endpoint.id, 'on'); } catch (e) { log.warn('Matter ON failed:', e); throw failure(e); }
-      await super.on();
-      log.info(`Matter ON returning success after ${Date.now() - started} ms`);
+      let completion: Promise<void>;
+      try { completion = control.startCommand(this.endpoint.id, direction); }
+      catch (e) { log.warn(`Matter ${direction.toUpperCase()} refused:`, e); throw failure(e); }
+      // Do not retain this Matter transaction/agent across the Bluetooth operation. Runtime's
+      // normal state publisher reports the eventual Bot acknowledgment after this transaction ends.
+      void completion.catch((e) => log.warn(`Matter ${direction.toUpperCase()} failed after acceptance:`, e));
+      log.info(`Matter ${direction.toUpperCase()} accepted; returning success after ${Date.now() - started} ms; Bot confirmation pending`);
     }
 
-    override async off() {
-      this.#assertLiveCommand('OFF');
-      const started = Date.now();
-      try { await control.command(this.endpoint.id, 'off'); } catch (e) { log.warn('Matter OFF failed:', e); throw failure(e); }
-      await super.off();
-      log.info(`Matter OFF returning success after ${Date.now() - started} ms`);
-    }
+    override async on() { this.#accept('on'); }
+
+    override async off() { this.#accept('off'); }
 
     // Timed ON starts a timer that later turns the Bot off by itself, so it isn't offered.
     override onWithTimedOff(): never {

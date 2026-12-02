@@ -28,6 +28,7 @@ export interface BotSnapshot {
   /** null = unknown. */
   onOff: boolean | null;
   lastResult?: LastResult;
+  pendingDirection?: Direction;
   /** Server clock (ms) of the last time the bridge heard from the server for this Bot. */
   serverReachable: boolean;
 }
@@ -61,6 +62,7 @@ interface Runtime {
   /** request id of this bridge's own last finish, to recognise its own confirmation. */
   lastFinishRequestId?: string;
   lastResult?: LastResult;
+  pendingDirection?: Direction;
   serverReachable: boolean;
 }
 
@@ -151,6 +153,7 @@ export class Bridge {
         name: rt.config.name,
         onOff: this.computeOnOff(rt),
         lastResult: rt.lastResult,
+        pendingDirection: rt.pendingDirection,
         serverReachable: rt.serverReachable,
       })),
     };
@@ -271,6 +274,11 @@ export class Bridge {
   // ---- commands --------------------------------------------------------
 
   async command(botId: string, direction: Direction): Promise<void> {
+    return this.startCommand(botId, direction);
+  }
+
+  /** Synchronously admits and starts a command; the promise tracks actual completion, not acceptance. */
+  startCommand(botId: string, direction: Direction): Promise<void> {
     const rt = this.runtimes.get(botId);
     if (!rt) throw new CommandFailed('That Bot is not set up in Bot Bridge.');
     if (this.removing.size) throw new CommandFailed('A Bot is being removed. Try again in a moment.');
@@ -279,7 +287,12 @@ export class Bridge {
 
     const ctx: InFlight = { controller: new AbortController(), commandWritten: false };
     this.inflight.add(ctx);
+    rt.pendingDirection = direction;
     this.emit();
+    return this.runCommand(rt, direction, ctx);
+  }
+
+  private async runCommand(rt: Runtime, direction: Direction, ctx: InFlight): Promise<void> {
     const deps: SequenceDeps = {
       transport: this.opts.transport,
       sharing: rt.sharing,
@@ -307,6 +320,7 @@ export class Bridge {
       this.emit();
       throw failed;
     } finally {
+      rt.pendingDirection = undefined;
       this.inflight.delete(ctx);
       this.emit();
     }

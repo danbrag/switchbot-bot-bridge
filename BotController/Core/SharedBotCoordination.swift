@@ -143,8 +143,13 @@ enum SharedBotError: LocalizedError {
     }
 }
 
+/// Tokens live in the Keychain. When the app has an App Group, items are stored with that group as their
+/// access group so the widget extension can read them. Items saved by older builds sit in the app's private
+/// group; they are read as a fallback and moved by `migrateToGroup`.
 enum SharedBotCredentials {
-    private static func query(_ account: String) -> [String: Any] {
+    static let appGroup: String = Bundle.main.object(forInfoDictionaryKey: "BotControllerAppGroup") as? String ?? ""
+
+    private static func base(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "BotController.SharedCommandTiming",
@@ -152,11 +157,30 @@ enum SharedBotCredentials {
         ]
     }
 
-    static func save(_ token: String, for id: UUID) throws {
-        var request = query(id.uuidString)
-        request[kSecValueData as String] = Data(token.utf8)
+    private static func inGroup(_ account: String, _ group: String) -> [String: Any] {
+        var query = base(account)
+        query[kSecAttrAccessGroup as String] = group
+        return query
+    }
+
+    private static func add(_ data: Data, account: String, group: String?) -> OSStatus {
+        var request = group.map { inGroup(account, $0) } ?? base(account)
+        request[kSecValueData as String] = data
         request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw SharedBotError.keychain }
+        return SecItemAdd(request as CFDictionary, nil)
+    }
+
+    private static func copyData(_ query: [String: Any]) -> Data? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess else { return nil }
+        return value as? Data
+    }
+
+    static func save(_ token: String, for id: UUID) throws {
+        try saveData(Data(token.utf8), account: id.uuidString)
     }
 
     static func read(_ id: UUID) throws -> String {
@@ -170,26 +194,58 @@ enum SharedBotCredentials {
         delete(account: id.uuidString)
     }
 
-    /// Replaces any existing item for the account.
+    /// Replaces any existing item for the account. Writes into the App Group when there is one. If that is
+    /// refused (for example an unsigned build without the entitlement), the token is kept in the app's
+    /// private group instead, so it is never lost.
     static func saveData(_ data: Data, account: String) throws {
         delete(account: account)
-        var request = query(account)
-        request[kSecValueData as String] = data
-        request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw SharedBotError.keychain }
+        let group = appGroup
+        if !group.isEmpty, add(data, account: account, group: group) == errSecSuccess { return }
+        guard add(data, account: account, group: nil) == errSecSuccess else { throw SharedBotError.keychain }
     }
 
+    /// The App Group item first, then an item saved before the group existed.
     static func readData(account: String) -> Data? {
-        var request = query(account)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess else { return nil }
-        return value as? Data
+        let group = appGroup
+        if !group.isEmpty, let data = copyData(inGroup(account, group)) { return data }
+        return copyData(base(account))
     }
 
     static func delete(account: String) {
-        SecItemDelete(query(account) as CFDictionary)
+        let group = appGroup
+        if !group.isEmpty { SecItemDelete(inGroup(account, group) as CFDictionary) }
+        // With no access group this matches the item in every group the process can reach.
+        SecItemDelete(base(account) as CFDictionary)
+    }
+
+    /// Moves items saved by older builds into the App Group, one account at a time. A legacy item is
+    /// removed only after the group copy has been read back, so a failure anywhere keeps the token.
+    static func migrateToGroup(accounts: [String]) {
+        let group = appGroup
+        guard !group.isEmpty else { return }
+        for account in accounts { migrate(account, group: group) }
+    }
+
+    private static func migrate(_ account: String, group: String) {
+        var request = base(account)
+        request[kSecReturnAttributes as String] = true
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitAll
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess,
+              let items = value as? [[String: Any]] else { return }
+        // An unqualified query matches every group, so tell the two apart by each item's own group.
+        let hasGroupItem = items.contains { ($0[kSecAttrAccessGroup as String] as? String) == group }
+        guard let legacy = items.first(where: { ($0[kSecAttrAccessGroup as String] as? String) != group }),
+              let legacyGroup = legacy[kSecAttrAccessGroup as String] as? String,
+              let data = legacy[kSecValueData as String] as? Data else { return }
+        if !hasGroupItem {
+            guard add(data, account: account, group: group) == errSecSuccess else { return }
+            guard copyData(inGroup(account, group)) == data else { return }
+        } else if copyData(inGroup(account, group)) == nil {
+            return
+        }
+        SecItemDelete(inGroup(account, legacyGroup) as CFDictionary)
     }
 }
 
@@ -214,6 +270,8 @@ protocol SharedBotCoordinating: Sendable {
 
 protocol SharedBotStateManaging: Sendable {
     func status(_ settings: SharedBotSettings) async throws -> SharedBotStatus
+    /// Long-polls for a change. Returns nil when the server is too old to offer it.
+    func watch(_ settings: SharedBotSettings, cursor: String?) async throws -> (status: SharedBotStatus, cursor: String)?
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState
 }
 
@@ -333,6 +391,34 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
         return URLSession(configuration: settings, delegate: RejectRedirects(), delegateQueue: nil)
     }()
 
+    /// The server holds a watch for up to 20 seconds, so it gets a longer timeout than other requests.
+    private static let watchSession: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest = 25
+        settings.timeoutIntervalForResource = 27
+        settings.httpShouldSetCookies = false
+        return URLSession(configuration: settings, delegate: RejectRedirects(), delegateQueue: nil)
+    }()
+
+    static func isValidCursor(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private struct WatchRequest: Encodable {
+        let cursor: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(cursor, forKey: .cursor)   // always present, null on the first call
+        }
+
+        enum CodingKeys: String, CodingKey { case cursor }
+    }
+
+    private struct CursorField: Decodable {
+        let cursor: String
+    }
+
     private struct CreatedRecord: Decodable {
         let id: UUID
         let token: String
@@ -392,10 +478,10 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
         }
     }
 
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    private func send(_ request: URLRequest, session: URLSession = SharedBotAPI.session) async throws -> (Data, HTTPURLResponse) {
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await Self.session.data(for: request)
+            (data, response) = try await session.data(for: request)
         } catch {
             try Task.checkCancellation()
             throw SharedBotError.unavailable
@@ -437,6 +523,24 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
         return try JSONDecoder().decode(ManualResponse.self, from: data).status
     }
 
+    func watch(_ settings: SharedBotSettings, cursor: String?) async throws -> (status: SharedBotStatus, cursor: String)? {
+        if let cursor, !Self.isValidCursor(cursor) { throw SharedBotError.unavailable }
+        let token = try SharedBotCredentials.read(settings.credentialID)
+        let body = try JSONEncoder().encode(WatchRequest(cursor: cursor))
+        let (data, http) = try await post("watch", settings: settings, token: token, body: body,
+                                          session: Self.watchSession)
+        switch http.statusCode {
+        case 200:
+            guard let status = try? JSONDecoder().decode(ManualResponse.self, from: data).status,
+                  let next = try? JSONDecoder().decode(CursorField.self, from: data).cursor,
+                  Self.isValidCursor(next) else { throw SharedBotError.unavailable }
+            return (status, next)
+        case 404: return nil
+        case 401, 403: throw SharedBotError.rejected
+        default: throw SharedBotError.unavailable
+        }
+    }
+
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) async throws -> ManualBotState {
         let token = try SharedBotCredentials.read(settings.credentialID)
         let body = try JSONEncoder().encode(ManualRequest(requestID: id.uuidString.lowercased(), direction: direction))
@@ -448,6 +552,18 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
 
     private func request(_ operation: String, settings: SharedBotSettings, token: String,
                          body: Data, expectedStatus: Int) async throws -> Data {
+        let (data, http) = try await post(operation, settings: settings, token: token, body: body)
+        switch http.statusCode {
+        case expectedStatus: return data
+        case 401, 403: throw SharedBotError.rejected
+        case 409 where operation == "claim" || operation == "manual": throw SharedBotError.busy
+        case 409: throw SharedBotError.expired
+        default: throw SharedBotError.unavailable
+        }
+    }
+
+    private func post(_ operation: String, settings: SharedBotSettings, token: String, body: Data,
+                      session: URLSession = SharedBotAPI.session) async throws -> (Data, HTTPURLResponse) {
         let url = settings.server.appending(path: "v1/bots")
             .appending(path: settings.sharedID.uuidString.lowercased())
             .appending(path: operation)
@@ -456,14 +572,6 @@ struct SharedBotAPI: SharedBotCoordinating, SharedBotStateManaging, SharedTiming
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = body
-
-        let (data, http) = try await send(request)
-        switch http.statusCode {
-        case expectedStatus: return data
-        case 401, 403: throw SharedBotError.rejected
-        case 409 where operation == "claim" || operation == "manual": throw SharedBotError.busy
-        case 409: throw SharedBotError.expired
-        default: throw SharedBotError.unavailable
-        }
+        return try await send(request, session: session)
     }
 }

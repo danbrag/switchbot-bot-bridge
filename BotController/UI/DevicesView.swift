@@ -63,6 +63,7 @@ struct DevicesView: View {
                 .padding(.bottom, 30)
                 .frame(maxWidth: .infinity)
             }
+            .refreshable { await model.refreshAllShared() }
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("Devices")
             .toolbar {

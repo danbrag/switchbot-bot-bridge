@@ -33,7 +33,22 @@ struct BotProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: SelectBotIntent, in context: Context) async -> Timeline<BotEntry> {
         let now = Date.now
-        return Timeline(entries: [entry(for: configuration, at: now)], policy: .after(now.addingTimeInterval(3600)))
+        let shared = await refreshSharedState(for: configuration)
+        // Shared Bots can change from other phones or the Mac bridge, so look again sooner.
+        let next = now.addingTimeInterval(shared ? 15 * 60 : 3600)
+        return Timeline(entries: [entry(for: configuration, at: now)], policy: .after(next))
+    }
+
+    /// Reads the server's state for a shared Bot into the store. Any failure leaves the stored data as is.
+    /// Returns whether the chosen Bot is shared.
+    private func refreshSharedState(for configuration: SelectBotIntent) async -> Bool {
+        guard let chosen = configuration.bot, let store = try? SharedStore.live.get(),
+              let device = (try? store.devices())?.first(where: { $0.id == chosen.id }),
+              let settings = device.sharedBot else { return false }
+        if let status = try? await SharedBotAPI().status(settings) {
+            try? store.recordSharedStatus(device.id, status: status, shared: settings)
+        }
+        return true
     }
 
     private func entry(for configuration: SelectBotIntent, at date: Date = .now) -> BotEntry {

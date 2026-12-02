@@ -688,6 +688,8 @@ private actor MockManualState: SharedBotStateManaging {
                         bridgeSeen: bridge[settings.sharedID])
     }
 
+    func watch(_ settings: SharedBotSettings, cursor: String?) -> (status: SharedBotStatus, cursor: String)? { nil }
+
     func recordManualState(_ direction: BotDirection, id: UUID, settings: SharedBotSettings) throws -> ManualBotState {
         if unavailable { throw SharedBotError.unavailable }
         let report = ManualBotState(id: id, direction: direction, date: Date())

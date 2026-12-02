@@ -19,6 +19,10 @@ final class AppModel {
     /// False in simulation: setup and Bot tokens stay in memory instead of the Keychain.
     private let persistSetup: Bool
     private var memoryTokens: [UUID: String] = [:]
+    private let sharedState: any SharedBotStateManaging
+    private var isForeground = false
+    /// One running watch per shared Bot, remembered with the settings it was started for.
+    private var watches: [UUID: (settings: SharedBotSettings, task: Task<Void, Never>)] = [:]
 
     let simulated: Bool
     private(set) var devices: [DeviceRecord] = []
@@ -36,14 +40,21 @@ final class AppModel {
 
     init(store: DeviceStore?, coordinator: CommandCoordinator?, discovery: any BotDiscovery,
          simulated: Bool = false, storageIssue: String? = nil,
-         sharing: any SharedTimingService = SharedBotAPI(), persistSetup: Bool = true) {
+         sharing: any SharedTimingService = SharedBotAPI(), persistSetup: Bool = true,
+         sharedState: any SharedBotStateManaging = SharedBotAPI()) {
         self.sharing = sharing
+        self.sharedState = sharedState
         self.persistSetup = persistSetup
         self.store = store
         self.coordinator = coordinator
         self.discovery = discovery
         self.simulated = simulated
         self.storageIssue = storageIssue
+        if persistSetup, let store {
+            // Move tokens saved by older builds into the App Group so the widget can read them.
+            let accounts = ((try? store.devices()) ?? []).compactMap { $0.sharedBot?.credentialID.uuidString }
+            SharedBotCredentials.migrateToGroup(accounts: accounts + ["server-setup"])
+        }
         serverSetup = persistSetup ? ServerSetup.saved() : nil
 
         discovery.onState = { [weak self] state in
@@ -73,6 +84,67 @@ final class AppModel {
         } catch {
             storageIssue = error.localizedDescription
         }
+        syncWatches()
+    }
+
+    // MARK: Live shared state
+
+    /// Fetches shared state once and then watches it while the app is in the foreground.
+    func setForeground(_ active: Bool) {
+        guard active != isForeground else { return }
+        isForeground = active
+        if active { refresh() } else { stopWatches() }
+    }
+
+    private func stopWatches() {
+        for entry in watches.values { entry.task.cancel() }
+        watches = [:]
+    }
+
+    /// Starts, stops, or restarts watches so they match the shared Bots currently saved.
+    private func syncWatches() {
+        guard isForeground, store != nil else { return }
+        let wanted = Dictionary(uniqueKeysWithValues: devices.compactMap { device in
+            device.sharedBot.map { (device.id, $0) }
+        })
+        for (id, entry) in watches where wanted[id] != entry.settings {
+            entry.task.cancel()
+            watches[id] = nil
+        }
+        for (id, settings) in wanted where watches[id] == nil {
+            watches[id] = (settings, Task { [weak self] in await self?.watch(id, settings) })
+        }
+    }
+
+    private func watch(_ id: UUID, _ settings: SharedBotSettings) async {
+        if let status = try? await sharedState.status(settings) { record(status, id, settings) }
+        guard !Task.isCancelled else { return }
+        await SharedStatusWatcher(settings: settings, api: sharedState) { [weak self] status in
+            self?.record(status, id, settings)
+        }.run()
+    }
+
+    /// Saves a server reply. This only touches stored state, never the Bot.
+    private func record(_ status: SharedBotStatus, _ id: UUID, _ settings: SharedBotSettings) {
+        guard let store, (try? store.recordSharedStatus(id, status: status, shared: settings)) != nil else { return }
+        refresh()
+    }
+
+    /// Pull-to-refresh: reads every shared Bot's state now.
+    func refreshAllShared() async {
+        let targets = devices.compactMap { device in device.sharedBot.map { (device.id, $0) } }
+        guard !targets.isEmpty else { return }
+        // Unstructured, so the list re-rendering mid-refresh cannot cancel the requests.
+        await Task {
+            await withTaskGroup(of: Void.self) { group in
+                for (id, settings) in targets {
+                    group.addTask { [sharedState] in
+                        guard let status = try? await sharedState.status(settings) else { return }
+                        await self.record(status, id, settings)
+                    }
+                }
+            }
+        }.value
     }
 
     func scan() {

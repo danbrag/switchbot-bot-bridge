@@ -50,10 +50,12 @@ enum AppServices {
             return AppModel(store: store,
                             coordinator: CommandCoordinator(store: store, transport: transport,
                                                             coordination: server, sharedState: server),
-                            discovery: transport, simulated: true, sharing: server, persistSetup: false)
+                            discovery: transport, simulated: true, sharing: server, persistSetup: false,
+                            sharedState: server)
         } catch {
             return AppModel(store: nil, coordinator: nil, discovery: transport, simulated: true,
-                            storageIssue: error.localizedDescription, sharing: server, persistSetup: false)
+                            storageIssue: error.localizedDescription, sharing: server, persistSetup: false,
+                            sharedState: server)
         }
     }
     #endif
@@ -68,7 +70,8 @@ struct BotControllerApp: App {
         WindowGroup {
             DevicesView(model: model)
                 .onReceive(NotificationCenter.default.publisher(for: DeviceStore.didChange)) { _ in model.refresh() }
-                .onChange(of: phase) { _, newPhase in
+                .onChange(of: phase, initial: true) { _, newPhase in
+                    model.setForeground(newPhase == .active)
                     if newPhase == .active { model.refresh() }
                     if newPhase == .background { model.stopScan() }
                 }
